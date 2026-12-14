@@ -154,7 +154,7 @@ The test transcript contains deliberate contradictions. The system surfaces them
 | Slack retries an event, or one upload fires two events | Deduplicate by event ID; listen to only one upload event type |
 | The bot's own DOCX upload triggers an event | Ignore messages sent by bots (prevents an infinite loop) |
 | User sends a new request while one is still running | One request per channel at a time; the new one waits → *"I'm still working on the previous request in this channel; I'll start yours right after."* |
-| Upload is not a text file, is empty, or is too large | Accept `.txt`, `.md` and `.docx`; reject others with a clear message; enforce a size limit. A Word file that would unpack to more than 20 MB (a "zip bomb") is refused before it is opened |
+| Upload is not a text file, is empty, or is too large | Accept `.txt`, `.md` and `.docx`; reject others with a clear message when the bot is mentioned (or in a DM). Without a mention, another kind of file (a photo, a PDF) is people sharing with each other: ignored silently. Enforce a size limit. A Word file that would unpack to more than 20 MB (a "zip bomb") is refused before it is opened |
 | A file link that isn't Slack's own | The bot token is sent only to `https://files.slack.com`; any other link is refused |
 | Upload is about a **different company** than the session | Intake names the company of each call (from the header or the conversation). If it isn't this channel's client, nothing is saved and the upload is removed → *"This looks like a call with X, but this channel is for Y. Please use a new channel for a new client."* |
 | Question or change request before any transcript exists | *"Upload a transcript first"* |

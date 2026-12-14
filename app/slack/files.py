@@ -29,9 +29,12 @@ class UploadRejected(Exception):
     """The upload cannot be used as a transcript. str(error) is shown to the user."""
 
 
+def is_supported(filename: str) -> bool:
+    return PurePath(filename).suffix.lower() in ALLOWED_EXTENSIONS
+
+
 def check_upload(filename: str, size_bytes: int, max_bytes: int) -> None:
-    extension = PurePath(filename).suffix.lower()
-    if extension not in ALLOWED_EXTENSIONS:
+    if not is_supported(filename):
         raise UploadRejected(
             f"I can't read `{filename}`. Please upload the transcript as .txt, .md or .docx."
         )

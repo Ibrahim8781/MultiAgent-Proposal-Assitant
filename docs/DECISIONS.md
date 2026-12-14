@@ -174,7 +174,7 @@ Format: date, decision, why, what we gave up.
 - **Approve is not routed:** Slack already says which button was clicked, and approving needs no agent, so the handler does it directly.
 
 ### 2026-12-14: The bot answers text only when spoken to; it replies where the user wrote
-- **Why:** README §9 gap: it answered every message in the channel. Now: a mention, a DM, or a reply in a thread the bot started. Uploads in the channel are always read. Replies go in the user's thread (Bolt's `say` does not do this by itself; checked in its source).
+- **Why:** README §9 gap: it answered every message in the channel. Now: a mention, a DM, or a reply in a thread the bot started. Uploads in the channel are always read (since M6: only `.txt`/`.md`/`.docx` ones; another kind of file without a mention is ignored silently). Replies go in the user's thread (Bolt's `say` does not do this by itself; checked in its source).
 - **Gave up:** a thread the *user* started under their own message is not followed unless they mention the bot again.
 
 ### 2026-12-14: A revision shows the Writer only the target sections; code merges by ID; evidence is reused

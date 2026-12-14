@@ -70,11 +70,22 @@ def classify_message(event: dict[str, Any], bot_user_id: str | None) -> MessageK
         return "ignore"
     subtype = event.get("subtype")
     if subtype == "file_share" and event.get("files"):
-        return "file"
+        return "file" if files_to_read(event, bot_user_id) else "ignore"
     if subtype is None and request_text(event, bot_user_id):
         return "text" if is_addressed_to_bot(event, bot_user_id) else "ignore"
     # Edits, deletions, joins and other subtypes are not requests.
     return "ignore"
+
+
+def files_to_read(event: dict[str, Any], bot_user_id: str | None) -> list[dict[str, Any]]:
+    """The uploaded files the bot should look at. A photo or PDF shared in the channel without
+    addressing the bot is people talking to each other: skip it silently. Addressed to the bot,
+    every file is read, so an unsupported one gets the "I can't read it" reply. A file without
+    a name (Slack sometimes sends only a stub) is kept; its details are fetched later."""
+    uploaded = event.get("files", [])
+    if is_addressed_to_bot(event, bot_user_id):
+        return uploaded
+    return [f for f in uploaded if "name" not in f or files.is_supported(f["name"])]
 
 
 def is_addressed_to_bot(event: dict[str, Any], bot_user_id: str | None) -> bool:
@@ -131,7 +142,7 @@ def build_app(pool: AsyncConnectionPool) -> AsyncApp:
                 await run_request(pool, graph, client, reply, "text", text)
                 return
             saved = []
-            for slack_file in event["files"]:
+            for slack_file in files_to_read(event, context.bot_user_id):
                 receipt, transcript = await receive_transcript(
                     pool, client, event["channel"], slack_file
                 )

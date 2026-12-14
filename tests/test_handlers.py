@@ -7,6 +7,7 @@ import pytest
 from app.slack.handlers import (
     Reply,
     classify_message,
+    files_to_read,
     is_shared_in,
     one_at_a_time,
     request_text,
@@ -93,3 +94,32 @@ async def test_a_second_request_in_the_channel_waits_and_is_told_so():
     await first
     assert order == ["first start", "first end", "second start", "second end"]
     assert posted == [BUSY_REPLY]
+
+
+def file_share(*names: str, text: str = "") -> dict:
+    uploaded = [{"id": f"F{n}", "name": name} for n, name in enumerate(names)]
+    return {**HUMAN, "subtype": "file_share", "files": uploaded, "text": text}
+
+
+def test_unrelated_file_without_a_mention_is_ignored_silently():
+    assert classify_message(file_share("team-photo.png"), BOT) == "ignore"
+    assert classify_message(file_share("budget.pdf", "Q3 numbers.xlsx"), BOT) == "ignore"
+
+
+def test_unrelated_file_with_a_mention_is_read_so_it_gets_the_rejection_reply():
+    event = file_share("notes.pdf", text="<@UBOT> here is the call")
+    assert classify_message(event, BOT) == "file"
+    assert [f["name"] for f in files_to_read(event, BOT)] == ["notes.pdf"]
+    dm = {**file_share("notes.pdf"), "channel_type": "im"}
+    assert [f["name"] for f in files_to_read(dm, BOT)] == ["notes.pdf"]
+
+
+def test_transcripts_are_read_without_a_mention_and_other_files_skipped():
+    event = file_share("call.txt", "photo.png", "followup.DOCX")
+    assert classify_message(event, BOT) == "file"
+    assert [f["name"] for f in files_to_read(event, BOT)] == ["call.txt", "followup.DOCX"]
+
+
+def test_file_stub_without_a_name_is_kept():
+    event = {**HUMAN, "subtype": "file_share", "files": [{"id": "F1"}], "text": ""}
+    assert files_to_read(event, BOT) == [{"id": "F1"}]
