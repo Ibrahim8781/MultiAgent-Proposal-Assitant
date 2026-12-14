@@ -3,24 +3,11 @@ Every test uses random IDs and removes what it created."""
 
 import uuid
 
-import psycopg
 import pytest
 
-from app.config import settings
 from app.db import repo
 
 pytestmark = pytest.mark.db
-
-
-@pytest.fixture
-async def pool():
-    try:
-        await repo.apply_schema(settings.database_url)
-    except psycopg.OperationalError:
-        pytest.skip("database not reachable (run `docker compose up -d`)")
-    db_pool = await repo.open_pool(settings.database_url)
-    yield db_pool
-    await db_pool.close()
 
 
 async def delete_rows(pool, sql: str, value: str) -> None:

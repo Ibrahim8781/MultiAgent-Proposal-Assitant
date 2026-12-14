@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS chunks (
     session_id   uuid REFERENCES sessions(id) ON DELETE CASCADE,  -- set for transcript chunks only
     client       text,
     industry     text,
-    section_type text,
+    section_types text[] NOT NULL DEFAULT '{}',                    -- e.g. {timeline,budget}
     heading      text,
     text         text NOT NULL,
     content_hash text NOT NULL,

@@ -20,9 +20,9 @@ Status: ⏳ not started · 🔨 in progress · ✅ done and verified · ⚠️ p
 | R1 | Accept a transcript upload in Slack | M1 `slack/handlers.py` | Upload → bot confirms | ✅ 2026-12-14: bot replied "Got the Brightline Retail Group transcript (1,038 words)"; row in `transcripts` |
 | R2 | Extract company, industry, problem, goals, budget, timeline, stakeholders | M3 `agents/intake.py` | Test on sample transcript | ⏳ |
 | R3 | Flag missing/ambiguous info, **do not guess** | M3 intake + M4 writer ("To be confirmed") | Budget & timeline = `conflicting`; shipping = `missing` | ⏳ |
-| R4 | Retrieve the most relevant past-proposal sections by industry and problem | M2 `rag/store.py`, M4 `agents/research.py` | Eval script hit rate | ⏳ |
-| R5 | Vector DB, meaning-based retrieval | M2 pgvector + fastembed | Eval query with no shared keywords still matches | ⏳ |
-| R6 | Ingest past proposals at startup | M2 `rag/ingest.py` | Restart → no duplicates | ⏳ |
+| R4 | Retrieve the most relevant past-proposal sections by industry and problem | M2 `rag/store.py`, M4 `agents/research.py` | Eval script hit rate | 🔨 retrieval done (M2): eval 9/10 in top 4, industry + section filters tested; Research agent is M4 |
+| R5 | Vector DB, meaning-based retrieval | M2 pgvector + fastembed | Eval query with no shared keywords still matches | ✅ 2026-12-14: "warehouses can't see each other's stock" → logistics summary ("hubs", "inventory") at rank 3 |
+| R6 | Ingest past proposals at startup | M2 `rag/ingest.py` | Restart → no duplicates | ✅ 2026-12-14: app started twice → 70 rows, 70 distinct IDs, 0 re-embedded; removed files are deleted (test) |
 | R7 | Synthesise transcript + retrieved context into a structured proposal | M4 `agents/writer.py` | Generated proposal cites client facts | ⏳ |
 | R8 | Formatted DOCX delivered back in Slack | M4 `render/docx_renderer.py` + handlers | File appears in Slack | ⏳ |
 | R9 | Contains cover, executive summary, solution, timeline, budget range, next steps | M4 writer + code validation | Test: validator rejects a proposal missing a section | ⏳ |
@@ -53,8 +53,8 @@ Status: ⏳ not started · 🔨 in progress · ✅ done and verified · ⚠️ p
 | ID | Concept | Where | Status |
 |---|---|---|---|
 | C1 | Multi-agent coordination | `graph.py` (LangGraph) | ⏳ |
-| C2 | RAG with ≥2 sources (transcript + past proposals) | `chunks` table, `source` column | ⏳ |
-| C3 | Vector search **with metadata filtering** | `store.search(filters…)` + fallback | ⏳ |
+| C2 | RAG with ≥2 sources (transcript + past proposals) | `chunks` table, `source` column | ✅ retrieval over both sources demonstrated in the eval (generation uses it from M4) |
+| C3 | Vector search **with metadata filtering** | `store.search(filters…)` + fallback | ✅ section, industry and session filters + fallback: DB tests and eval (healthcare → fallback) |
 | C4 | Tool calling | Research agent tools | ⏳ |
 | C5 | Human in the loop (approve / request changes) | Draft → [Approve]; change requests | ⏳ |
 | C6 | State persistence across sessions | Postgres tables | 🔨 all 6 tables exist; sessions + transcripts in use |
@@ -64,7 +64,7 @@ Status: ⏳ not started · 🔨 in progress · ✅ done and verified · ⚠️ p
 | ID | Rule | How we comply | Status |
 |---|---|---|---|
 | N1 | No single LLM call doing everything | Router + Intake + Research + Writer are separate calls | ⏳ |
-| N2 | No keyword matching disguised as vector search | Only pgvector cosine distance ranks results | ⏳ |
+| N2 | No keyword matching disguised as vector search | Only pgvector cosine distance ranks results | ✅ `ORDER BY embedding <=> query`; filters only narrow, never rank |
 | N3 | Proposal structure not hardcoded in the prompt | Writer plans the outline; code only *validates* required sections | ⏳ |
 
 ## Edge cases (README §7)

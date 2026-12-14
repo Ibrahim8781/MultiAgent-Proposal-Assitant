@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 from uuid import UUID
 
+from pgvector.psycopg import register_vector_async
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -22,8 +23,17 @@ async def apply_schema(database_url: str) -> None:
     logger.info("Database schema applied")
 
 
+async def configure_connection(conn: AsyncConnection) -> None:
+    """Teach each pooled connection the pgvector type, so embeddings go in and out as arrays.
+    The lookup opens a transaction; the pool rejects connections not left idle, so commit."""
+    await register_vector_async(conn)
+    await conn.commit()
+
+
 async def open_pool(database_url: str) -> AsyncConnectionPool:
-    pool = AsyncConnectionPool(database_url, min_size=1, max_size=5, open=False)
+    pool = AsyncConnectionPool(
+        database_url, min_size=1, max_size=5, open=False, configure=configure_connection
+    )
     await pool.open(wait=True)
     return pool
 

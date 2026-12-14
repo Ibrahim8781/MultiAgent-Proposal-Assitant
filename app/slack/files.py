@@ -46,7 +46,8 @@ def extract_text(filename: str, content: bytes) -> str:
         text = _plain_text(filename, content)
     if not text.strip():
         raise UploadRejected(f"`{filename}` has no text in it.")
-    return text
+    # Windows files end lines with \r\n (old Mac files with \r); store plain \n only.
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _plain_text(filename: str, content: bytes) -> str:

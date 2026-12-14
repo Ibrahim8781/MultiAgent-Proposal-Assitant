@@ -15,6 +15,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from app.config import settings
 from app.db import repo
+from app.rag import ingest
 from app.slack import files
 
 logger = logging.getLogger(__name__)
@@ -96,7 +97,10 @@ async def receive_transcript(
         )
         text = files.extract_text(filename, content)
         word_count = files.count_words(text)
-        await repo.save_transcript(pool, session_id, slack_file["id"], filename, text, word_count)
+        transcript_id = await repo.save_transcript(
+            pool, session_id, slack_file["id"], filename, text, word_count
+        )
+        await ingest.index_transcript(pool, session_id, transcript_id, text)
     except files.UploadRejected as rejection:
         logger.info("session=%s upload rejected: %s", session_id, rejection)
         return str(rejection)

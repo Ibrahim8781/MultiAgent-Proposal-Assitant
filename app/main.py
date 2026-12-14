@@ -17,6 +17,7 @@ from slack_bolt.adapter.socket_mode.aiohttp import AsyncSocketModeHandler
 
 from app.config import settings
 from app.db import repo
+from app.rag import ingest
 from app.slack.handlers import build_app
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,9 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await repo.apply_schema(settings.database_url)
     pool = await repo.open_pool(settings.database_url)
+    # Before Slack connects, so the knowledge base is ready for the first request. A failure
+    # here stops startup on purpose: without it the bot cannot write proposals.
+    await ingest.ingest_proposals(pool, settings.proposals_dir)
     socket_handler = AsyncSocketModeHandler(
         build_app(pool), settings.slack_app_token.get_secret_value()
     )

@@ -3,7 +3,7 @@
 Total budget: ~14 hours. **Cut line: hour 10.5.** Anything not working by then goes into the decision doc as "not finished".
 Rule: every milestone ends with a working app, passing tests and a git commit.
 
-**Current milestone: 2**
+**Current milestone: 3**
 
 ---
 
@@ -19,13 +19,14 @@ Rule: every milestone ends with a working app, passing tests and a git commit.
 - [x] Handler: ignore bot messages, dedupe event IDs, ack fast; reply to a text message; detect a file upload and download its text
 - **Accept:** upload `client_transcript.txt` in a channel → bot replies "Got Brightline transcript (1,038 words)" and the transcript row exists in the DB.
 
-## M2: Ingestion + retrieval (≈2h)
-- [ ] Normalise `\r\n` → `\n` before chunking (Windows uploads keep `\r`; README §9 known gaps)
-- [ ] `chunking.py`: proposals by ALL-CAPS heading → `section_type` map; transcript turn windows (5 turns, overlap 1)
-- [ ] `embeddings.py` (fastembed: query vs passage embedding)
-- [ ] `store.py`: upsert with `uuid5` IDs + content hash; `search(query, source, filters, k)` with industry fallback
-- [ ] `ingest.py`: runs at startup, idempotent; industry from a fixed list
-- [ ] `scripts/eval_retrieval.py`: ~8 labelled queries → hit rate
+## M2: Ingestion + retrieval (≈2h) ✅
+- [x] Normalise `\r\n` → `\n` before chunking (done where uploaded text is extracted)
+- [x] `chunking.py`: proposals by ALL-CAPS heading → `section_types` list; transcript turn windows (5 turns, overlap 1)
+- [x] `embeddings.py` (fastembed, model cached in `.cache/`; query prefix dropped after measuring)
+- [x] `store.py`: upsert with `uuid5` IDs + content hash; `search(query, source, filters, k)` with industry fallback
+- [x] `ingest.py`: runs at startup, idempotent, deletes removed proposals; industry + client from `data/proposals/metadata.json`; transcripts indexed on upload
+- [x] `scripts/eval_retrieval.py`: 10 labelled queries → hit rate 90%, MRR 0.73
+- Skipped (not needed): splitting sections over ~400 tokens. Largest measured chunk is 236 tokens
 - **Accept:** unit tests for chunking; eval script shows the right sections for "retail inventory timeline" etc.; restarting does not duplicate chunks.
 
 ## M3: Intake agent (≈1.5h)
@@ -66,3 +67,4 @@ _One line per session: date, milestone, what was done, what is next._
 
 - 2026-12-14: M0: project scaffolded, design finalised in README.
 - 2026-12-14: M1: Slack round trip + schema done. Live check passed ("Got the Brightline Retail Group transcript (1,038 words)" + DB row). User testing found duplicate-content and too-short uploads; these and 12 more gaps are listed in README §9 (not built). Next: M2 ingestion + retrieval.
+- 2026-12-14: M2: ingestion + retrieval done. 70 proposal sections indexed; second start embeds 0, no duplicates; eval hit rate 9/10 (miss: chat-style question, so Research must write search queries). Transcripts indexed on upload. Next: M3 Intake agent.

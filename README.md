@@ -76,7 +76,7 @@ Every delivery is a **draft** until the consultant clicks **[Approve]**. A later
 | `transcripts` | every uploaded transcript (a session can have many) |
 | `proposal_versions` | version number, sections (JSONB), status (draft/approved), change note, IDs of the chunks used |
 | `messages` | conversation history, so a follow-up like "do the same for budget" has context |
-| `chunks` | **both** knowledge sources: text + embedding + metadata (`source = proposal \| transcript`) |
+| `chunks` | **both** knowledge sources: text + embedding + metadata (`source = proposal \| transcript`), one row per proposal section or transcript window |
 | `processed_events` | Slack event IDs already handled (stops duplicate processing) |
 
 ### "Is storing everything in Postgres heavy?" No.
@@ -96,18 +96,19 @@ It would be a **second source of truth** next to the tables, stored as opaque bl
 ### Two sources, one table
 | Source | Chunking | Why |
 |---|---|---|
-| **Past proposals** (10 files, loaded at startup) | **One chunk per section**, split on the ALL-CAPS headings | A section is one complete idea, and the Writer works section by section, so **what we search for matches what we write**. The largest section is 181 words (~240 tokens), well under the 512-token model limit. A section over ~400 tokens is split by paragraph and keeps its labels. |
-| **Transcripts** (uploaded) | Windows of ~5 speaker turns, overlapping by 1 | Keeps question-and-answer pairs together, so "what did Jenny say…" works |
+| **Past proposals** (10 files, loaded at startup) | **One chunk per section**, split on the ALL-CAPS headings | A section is one complete idea, and the Writer works section by section, so **what we search for matches what we write**. The largest section is 220 tokens (measured with the model's tokenizer), well under the model's 512-token limit, so no further splitting is built. |
+| **Transcripts** (uploaded, indexed right after saving) | Windows of 5 speaker turns, overlapping by 1 (largest: 236 tokens) | Keeps question-and-answer pairs together, so "what did Jenny say…" works |
 
 ### Metadata and filtering
-Every chunk carries: `source`, `session_id` (transcripts), `client`, `industry`, `section_type`, `heading`.
+Every chunk carries: `source`, `session_id` (transcripts), `client`, `industry`, `section_types`, `heading`.
 
-- **`section_type`** comes from normalising headings: `OVERVIEW` → `executive_summary`, `WHAT WE WILL BUILD` → `solution`, `TIMELINE AND COST` → `timeline` + `budget`. Unknown headings become `other` and can still be found by meaning.
+- **`section_types`** (a list) comes from normalising headings: `OVERVIEW` → `executive_summary`, `WHAT WE WILL BUILD` → `solution`. A list because one heading can cover two topics: `TIMELINE AND COST` → `timeline` + `budget`, so it is found by either search. Unknown headings become `other` and can still be found by meaning.
 - **`industry` uses a fixed list** (retail, logistics, healthcare, manufacturing, fintech, construction, consulting, distribution). Ingestion and Intake both pick from the **same list**, so filters always match. With free text, "Retail" ≠ "retail & e-commerce" and the filter would silently return nothing.
+- **Where a past proposal's industry and client come from:** `data/proposals/metadata.json` (file → client, industry), written by hand and validated against the fixed list at startup. The files themselves don't state an industry. A data file, not code, so adding a proposal needs no code change; not an LLM, because tagging must be free, repeatable and checkable. A `.txt` without an entry is skipped with an error in the log.
 - **Search = filter, then rank by meaning:**
   ```sql
   SELECT text, client, heading FROM chunks
-  WHERE source = 'proposal' AND section_type = 'timeline' AND industry = ANY(:industries)
+  WHERE source = 'proposal' AND 'timeline' = ANY(section_types) AND industry = ANY(:industries)
   ORDER BY embedding <=> :query_vector   -- cosine distance
   LIMIT 4;
   ```
@@ -115,9 +116,18 @@ Every chunk carries: `source`, `session_id` (transcripts), `client`, `industry`,
 - Transcript search is **always filtered by `session_id`**, so one client's call never leaks into another client's session.
 
 ### Smaller details that matter
-- **Deterministic chunk IDs** (`uuid5(file + heading)`): re-loading at startup updates existing rows instead of creating duplicates. Unchanged text is not re-embedded.
+- **Deterministic chunk IDs** (`uuid5(file + heading)`): re-loading at startup updates existing rows instead of creating duplicates. A SHA-256 fingerprint of each chunk (text + metadata) means unchanged sections are not re-embedded.
+- **Removed proposals are removed from search:** after loading, proposal chunks whose file or section no longer exists are deleted. If no proposals are found at all (for example a wrong folder path), nothing is deleted.
 - **No vector index yet:** with ~100 rows, an exact scan is fast and exact. Add an HNSW index at around 10k+ rows.
-- **Embeddings run locally** (fastembed, `bge-small-en-v1.5`). Questions and documents are embedded in slightly different modes, as that model requires.
+- **Embeddings run locally** (fastembed, `bge-small-en-v1.5`), in a worker thread so the bot stays responsive. The model is cached in the project's `.cache/` folder. BGE documents an optional instruction prefix for queries; on our eval set it did not help (MRR 0.68 with, 0.73 without), so queries are embedded as written.
+
+
+### Retrieval results
+Measured with `uv run python -m scripts.eval_retrieval` (10 labelled questions, top 4 results):
+- **Hit rate 9/10 (90%)**, MRR 0.73.
+- **No shared words:** "warehouses can't see each other's stock" finds the logistics proposal, which only talks about "hubs" and "inventory" (rank 3).
+- **Fallback:** "patient intake rollout plan" filtered to healthcare finds only 1 timeline, so search widens to all industries and still ranks the healthcare timeline first.
+- **The miss:** "what did the client say about their deadline?" ranks the right part of the call 8th of 9. The wording fits every part of the call, since every part is the client saying something. As a search ("project deadline and target go-live date") it ranks 2nd. So the Research agent writes search-style queries instead of passing the user's message straight to search.
 
 ---
 
@@ -186,6 +196,7 @@ The test transcript contains deliberate contradictions. The system surfaces them
 | Reading manual DOCX edits back in | Scope | Parse the re-uploaded DOCX into sections |
 | Resuming jobs after a crash | Needs a job queue | Persistent job queue |
 | Multi-instance deployment | Socket Mode suits a single instance | HTTP mode + queue + secrets manager |
+| LLM tagging of past proposals' industry | A 10-file library is tagged by hand in `metadata.json` for free and repeatably | When the library grows, an LLM proposes the industry (from the fixed list) for new files and a person confirms it |
 
 ### Known gaps in upload handling (found by testing milestone 1)
 Found by uploading real and deliberately bad files. Each one is understood and has a planned fix; none is built yet. Ordered by risk.
@@ -199,7 +210,6 @@ Found by uploading real and deliberately bad files. Each one is understood and h
 | **NUL characters crash the save** | Postgres text columns reject the `\x00` character; the user gets the generic "something went wrong" | A badly exported file fails with no useful explanation | Strip `\x00` before saving |
 | **Non-UTF-8 text files are rejected** | Files saved in the old Windows encoding (cp1252) get "re-save it as UTF-8" | Common when exporting from Word or older tools; avoidable friction | Fall back to cp1252 decoding and log that it happened |
 | **Word tables are ignored** | `.docx` reading takes paragraphs only | Zoom/Teams exports often put speaker turns in a table, which would come through as empty or partial | Read table cells in document order as well |
-| **Mixed line endings stored as-is** | Windows `\r\n` endings are kept in the stored text | Later code that splits on `\n` (chunking) would see stray `\r` characters | Normalise to `\n` when saving (needed before M2 chunking) |
 | **Bot replies to every message in the channel** | Any human text gets the "upload a transcript" hint | Noisy in a busy channel | Reply only to mentions, DMs and threads the bot started (M5 router) |
 | **Event-ID table grows forever** | Every handled Slack event ID is kept | Slow, unbounded growth | Delete IDs older than 7 days on startup (Slack stops retrying after minutes) |
 | **`/health` ignores Slack** | Reports `ok` when the database answers, even if the Slack connection dropped | Monitoring would miss a bot that is silently offline | Include the Socket Mode connection state |
@@ -227,7 +237,9 @@ Found by uploading real and deliberately bad files. Each one is understood and h
 ```bash
 docker compose up -d      # Postgres + pgvector (port 5434)
 uv sync                   # exact dependency versions from uv.lock
-uv run python -m app.main # FastAPI + Slack bot; loads past proposals on startup (from M2)
+uv run python -m app.main # FastAPI + Slack bot; loads past proposals on startup
+                          # (first start downloads the ~70 MB embedding model into .cache/)
+uv run python -m scripts.eval_retrieval   # optional: retrieval hit rate
 curl http://127.0.0.1:8000/health   # {"status":"ok","database":true}
 ```
 
@@ -239,7 +251,7 @@ curl http://127.0.0.1:8000/health   # {"status":"ok","database":true}
 |---|---|---|---|
 | 0 | Setup, skeleton, docs | DB runs, project structure exists | ✅ |
 | 1 | Slack round trip + DB schema | Upload a file → bot replies | ✅ |
-| 2 | Ingestion + retrieval | Test queries return the right sections; filters and fallback work | ⏳ |
+| 2 | Ingestion + retrieval | Test queries return the right sections; filters and fallback work | ✅ |
 | 3 | Intake agent | Flags the budget and timeline conflicts on the sample transcript | ⏳ |
 | 4 | Research + Writer + DOCX delivery | **Upload → DOCX arrives in Slack** (minimum working system) | ⏳ |
 | 5 | Router, questions, section revisions, approval | Change request → revised DOCX, other sections unchanged | ⏳ |

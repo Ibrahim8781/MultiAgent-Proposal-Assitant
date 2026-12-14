@@ -2,8 +2,12 @@
 reads os.environ.
 """
 
+from pathlib import Path
+
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 class Settings(BaseSettings):
@@ -20,6 +24,9 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql://app:app@localhost:5434/proposals"
     embedding_model: str = "BAAI/bge-small-en-v1.5"
+    # Absolute paths from the project root, so they work whatever folder the app starts in.
+    embedding_cache_dir: Path = PROJECT_ROOT / ".cache" / "fastembed"
+    proposals_dir: Path = PROJECT_ROOT / "data" / "proposals"
 
     # A real transcript is ~6 KB; 1 MB leaves plenty of room and blocks accidental huge uploads.
     max_upload_bytes: int = 1_000_000

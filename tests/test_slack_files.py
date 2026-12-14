@@ -83,3 +83,9 @@ def test_find_company_name_absent():
 def test_find_company_name_ignores_dialogue_after_header():
     lines = ["Sarah: hi"] * 20 + ["Company: Not A Header Inc"]
     assert find_company_name("\n".join(lines)) is None
+
+
+def test_extract_text_normalises_windows_line_endings():
+    assert extract_text("call.txt", b"Sarah: Hi.\r\nMarcus: Hello.\rJenny: Hey.") == (
+        "Sarah: Hi.\nMarcus: Hello.\nJenny: Hey."
+    )

@@ -60,3 +60,37 @@ Format: date, decision, why, what we gave up.
 
 ### 2026-12-14: Upload gaps found in testing are documented, not built
 - **Why:** user decision. Testing found that identical content uploaded twice is stored twice and that a 1-word file is accepted; a review found 12 more (unescaped transcript text echoed into Slack is the riskiest). All are listed with fixes in README §9 so M2 can start on time.
+
+### 2026-12-14: A chunk carries a list of section labels (`section_types text[]`)
+- **Why:** `proposal_retail.txt` has one section, "TIMELINE AND COST", covering two topics. With a single label, budget searches would never find it. Search uses `'budget' = ANY(section_types)`.
+- **Gave up:** nothing real. The schema changed; the dev `chunks` table was empty and was dropped so startup recreates it (no migration tool, see above).
+
+### 2026-12-14: Past-proposal industry and client from `data/proposals/metadata.json`
+- **Why:** the files don't state an industry. A hand-written data file is free, repeatable and checked against the fixed industry list at startup (a typo fails loudly instead of silently breaking filters). Data, not code, so adding a proposal needs no code change. The client name is copied from each file's own header.
+- **Rejected:** LLM tagging (costs tokens, can answer differently each run; listed as future work in README §9); a dict in Python (mixes data into code).
+
+### 2026-12-14: Ingestion re-embeds only what changed, and removes what is gone
+- **Why:** a SHA-256 fingerprint per chunk (text + metadata) is compared with the stored one; unchanged chunks are skipped (verified: second start embeds 0 of 70). Proposal chunks whose file or section disappeared are deleted, so search never returns a proposal that no longer exists.
+- **Safety rule:** if no proposals are found at all (wrong folder), nothing is deleted.
+- **Gave up:** fixing only an industry tag re-embeds that section too (fingerprint includes metadata). Simpler than a separate metadata-only update; costs milliseconds.
+
+### 2026-12-14: No splitting of long sections
+- **Why:** measured with the model's own tokenizer, the largest proposal section is 220 tokens and the largest transcript window 236, both far below the 512-token limit. The planned "split above ~400 tokens" would be code with no current use.
+- **Revisit:** if new seed proposals have much longer sections.
+
+### 2026-12-14: Queries embedded as written (no BGE query instruction)
+- **Why:** measured on the eval set: MRR 0.68 with BGE's "Represent this sentence…" prefix, 0.73 without, same hit rate. fastembed also notes the prefix is "not so necessary" for v1.5.
+
+### 2026-12-14: Chat-style questions are not search queries
+- **Finding:** "what did the client say about their deadline?" ranks the right transcript window 8th of 9: the wording describes every window. "project deadline and target go-live date" ranks it 2nd. Changing the window size (3, 4, 5 turns; overlap 1 or 2) did not fix the chat-style question.
+- **Decision:** keep 5 turns / overlap 1 (tuning on 6 questions would be overfitting). The Research agent (M4) writes search-style queries; the eval keeps the chat-style question as a documented miss.
+
+### 2026-12-14: Transcripts indexed at upload time (M2, not M4)
+- **Why:** README flow A says the transcript is saved, chunked and embedded; doing it now lets the eval test transcript search. Transcript search refuses to run without a `session_id`, so one client's call cannot leak into another session.
+- **Gave up:** transcripts uploaded during M1 testing are not indexed (dev data only). If indexing fails, the user gets the generic failure reply although the text was saved.
+
+### 2026-12-14: Transcript turns are blank-line-separated blocks
+- **Why:** the sample (and most exports) separate turns with blank lines, and a turn can span several lines. The header block (company, participants with roles) becomes the first turn, so the first window knows who is who. A file with no blank lines falls back to one turn per line.
+
+### 2026-12-14: Startup stops if proposal ingestion fails; model cached in `.cache/`
+- **Why:** without the knowledge base the bot cannot write proposals, so failing loudly at startup beats a bot that looks healthy but can't work. The model is downloaded once into the project's `.cache/fastembed` (git-ignored) instead of a Windows temp folder that gets cleaned.

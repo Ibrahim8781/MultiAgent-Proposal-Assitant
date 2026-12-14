@@ -1,0 +1,12 @@
+{
+  "proposal_construction.txt": {"client": "Caldwell Construction Group", "industry": "construction"},
+  "proposal_consulting.txt": {"client": "Vantage Consulting Partners", "industry": "consulting"},
+  "proposal_distribution.txt": {"client": "Summit Food Distribution", "industry": "distribution"},
+  "proposal_fintech.txt": {"client": "Meridian Payment Solutions", "industry": "fintech"},
+  "proposal_fleet.txt": {"client": "Pinnacle Last-Mile Logistics", "industry": "logistics"},
+  "proposal_healthcare.txt": {"client": "Lakeview Medical Group", "industry": "healthcare"},
+  "proposal_logistics.txt": {"client": "Hartwell Logistics Inc.", "industry": "logistics"},
+  "proposal_manufacturing.txt": {"client": "Redstone Manufacturing Co.", "industry": "manufacturing"},
+  "proposal_retail.txt": {"client": "Cornerstone Home Goods", "industry": "retail"},
+  "proposal_retail2.txt": {"client": "Northgate Sporting Goods", "industry": "retail"}
+}
