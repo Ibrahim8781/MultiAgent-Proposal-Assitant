@@ -19,7 +19,7 @@ from app.slack.handlers import (
     run_request,
 )
 from app.slack.messages import FAILURE_REPLIES, FAILURE_REPLY
-from tests.proposal_fixtures import make_proposal
+from tests.proposal_fixtures import make_proposal, research_result
 from tests.test_intake import make_profile
 
 pytestmark = pytest.mark.db
@@ -155,3 +155,54 @@ async def test_call_with_another_company_is_not_kept(pool, uploaded):
     assert await count(pool, sql, saved.session_id) == 0
     sql = "SELECT count(*) FROM chunks WHERE session_id = %s"
     assert await count(pool, sql, saved.session_id) == 0
+
+
+class DeliveringClient:
+    """Slack accepts the DOCX upload and shows it in the channel."""
+
+    def __init__(self, channel_id: str):
+        self.channel_id, self.uploads = channel_id, 0
+
+    async def files_upload_v2(self, **kwargs):
+        self.uploads += 1
+        return {"files": [{"id": "FDOC"}]}
+
+    async def files_info(self, file):
+        return {"file": {"shares": {"public": {self.channel_id: []}}}}
+
+
+def reply_failing_on_buttons(channel_id: str) -> tuple[Reply, list[str]]:
+    posted: list[str] = []
+
+    async def fake_say(text, blocks=None, thread_ts=None):
+        if blocks:
+            raise RuntimeError("Slack rejected the blocks")
+        posted.append(text)
+
+    return Reply(fake_say, channel_id), posted
+
+
+async def test_delivered_version_is_kept_when_the_buttons_fail(pool, uploaded):
+    channel_id, saved = uploaded
+    reply, posted = reply_failing_on_buttons(channel_id)
+    client = DeliveringClient(channel_id)
+    proposal = make_proposal()
+    version = await repo.save_proposal_version(pool, saved.session_id, proposal, [])
+    graph = FakeGraph(
+        updates=[
+            {"router": {"route": Route(kind="new_proposal"), "sections": []}},
+            {"intake": {"profile": make_profile()}},
+            {"research": {"research": research_result()}},
+            {"save": {"proposal": proposal, "version": version, "approved_version": None}},
+            {"render": {"docx": b"PK fake docx"}},
+        ]
+    )
+
+    await process_upload(pool, graph, client, reply, [saved])
+
+    assert client.uploads == 1
+    assert (await repo.latest_version(pool, saved.session_id)).version == version
+    assert posted[-1].startswith(f"Draft v{version} is above and saved")
+    # The transcripts the delivered version was written from are kept too.
+    sql = "SELECT count(*) FROM transcripts WHERE session_id = %s"
+    assert await count(pool, sql, saved.session_id) == 1

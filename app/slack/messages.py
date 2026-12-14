@@ -165,6 +165,14 @@ def answer_message(answer: Answer) -> str:
     return _fit_block("\n".join(lines))
 
 
+def delivered_but_incomplete(version: int) -> str:
+    """The DOCX was sent, then posting what follows it failed."""
+    return (
+        f"Draft v{version} is above and saved, but something went wrong after I sent it, so its "
+        "open questions and [Approve] button may be missing."
+    )
+
+
 def different_company_reply(other: str, previous: ClientProfile) -> str:
     """A call with another client was uploaded here; it was not added."""
     return (

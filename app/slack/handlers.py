@@ -310,7 +310,7 @@ async def run_request(
 ) -> dict[str, Any] | None:
     """Run the graph for one request (upload, text or regenerate), posting progress after each
     step, then deliver the DOCX or answer from the route. Returns the final state, or None if it
-    failed (the user has been told)."""
+    failed before the document reached the user (the user has been told)."""
     session_id = None
     state: dict[str, Any] = {}
     try:
@@ -329,6 +329,8 @@ async def run_request(
         # Boundary: agent, DB, rendering and Slack upload errors all end here.
         logger.exception("session=%s %s request failed", session_id, kind)
         failure = messages.FAILURE_REPLIES[kind][1]
+    if state.get("delivered"):
+        return await _report_partial_delivery(pool, reply, state)
     await _undo_new_version(pool, state)
     await _reply_failure(reply, kind, failure)
     return None
@@ -357,9 +359,25 @@ async def _respond(client: AsyncWebClient, reply: Reply, state: dict[str, Any]) 
     return answer
 
 
+async def _report_partial_delivery(
+    pool: AsyncConnectionPool, reply: Reply, state: dict[str, Any]
+) -> dict[str, Any]:
+    """The DOCX reached the user, then a later step failed (the open questions or buttons). The
+    version stays, and so do the transcripts it was written from: the user has the document."""
+    answer = messages.delivered_but_incomplete(state["version"])
+    try:
+        await reply(answer)
+        await repo.save_message(pool, state["session_id"], "assistant", answer)
+    except Exception:
+        # Boundary: Slack or the DB is failing; the document is already with the user.
+        logger.exception("session=%s could not report the partial delivery", state["session_id"])
+    return state
+
+
 async def _undo_new_version(pool: AsyncConnectionPool, state: dict[str, Any]) -> None:
-    """A failed request leaves no version behind: one saved but never rendered or delivered
-    would become the "latest draft" the user has never seen."""
+    """A failed request leaves no undelivered version behind: one saved but never rendered or
+    delivered would become the "latest draft" the user has never seen. (A delivered one is kept:
+    see _report_partial_delivery.)"""
     if "version" not in state:
         return
     try:
@@ -397,6 +415,7 @@ async def _deliver(client: AsyncWebClient, reply: Reply, state: dict[str, Any]) 
         title=proposal.title,
         initial_comment=messages.document_comment(state),
     )
+    state["delivered"] = True  # from here on, a failure must not undo this version
     await _wait_until_shared(
         client, upload["files"][0]["id"], reply.channel_id, state["session_id"]
     )

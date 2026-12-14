@@ -37,7 +37,7 @@ Three rules hold it together:
 
 **Security, in one line:** transcripts are fenced as data in every prompt; outside text posted to Slack is escaped (a transcript can't `@channel`); the bot token goes only to `files.slack.com`; a Word file that would unpack past 20 MB is refused; the database listens on this computer only.
 
-**A failed request leaves nothing half-done:** a version saved before rendering or delivery failed is removed, and so is a transcript from a failed upload, so "try again" always works. Two lessons from live testing changed the design. **Search scores from different queries don't compare:** an off-topic search scored 0.73 and beat the right answer at 0.59, so question evidence is kept in the order found. **A safety check can trap the user:** after a failed upload, the duplicate check refused the re-upload, so a failed upload is now not kept.
+**A failed request leaves nothing half-done:** a version saved before rendering or delivery failed is removed (once the DOCX has reached the user, it is kept), and so is a transcript from a failed upload, so "try again" always works. Two lessons from live testing changed the design. **Search scores from different queries don't compare:** an off-topic search scored 0.73 and beat the right answer at 0.59, so question evidence is kept in the order found. **A safety check can trap the user:** after a failed upload, the duplicate check refused the re-upload, so a failed upload is now not kept.
 
 ## 3. What's unfinished, and why
 
