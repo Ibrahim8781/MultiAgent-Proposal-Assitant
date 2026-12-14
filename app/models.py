@@ -61,7 +61,8 @@ class Chunk(BaseModel):
 
 
 class RetrievedChunk(BaseModel):
-    """A search hit. `similarity` is 1 - cosine distance (1.0 = same meaning)."""
+    """A search hit. `similarity` is 1 - cosine distance (1.0 = same meaning); None for a chunk
+    loaded by ID (the evidence saved with a proposal version), which had no query."""
 
     id: UUID
     source: ChunkSource
@@ -70,7 +71,7 @@ class RetrievedChunk(BaseModel):
     section_types: list[SectionType]
     client: str | None
     industry: Industry | None
-    similarity: float
+    similarity: float | None
 
 
 # --- Intake: client facts -------------------------------------------------------------------
@@ -349,10 +350,43 @@ class Proposal(BaseModel):
     sections: list[ProposalSection]
 
 
+class RevisionRequest(BaseModel):
+    """A change request for an existing proposal: which sections, and what to change."""
+
+    current: Proposal
+    request: str
+    section_ids: list[str]
+
+
 class WriterInput(BaseModel):
     session_id: UUID
     profile: ClientProfile
     research: ResearchResult
+    revision: RevisionRequest | None = None  # None: write a new proposal
+
+
+class RevisedSection(BaseModel):
+    id: str = Field(description="The ID of the section being revised, exactly as given.")
+    title: str
+    blocks: list[Block]
+
+
+class RevisionDraft(BaseModel):
+    """What the Writer returns for a change request (strict schema: every field required)."""
+
+    sections: list[RevisedSection] = Field(
+        description="Only the sections you were asked to revise."
+    )
+    check_also: list[str] = Field(
+        description="IDs of other sections that may need a matching change because of this one. "
+        "Empty if none."
+    )
+
+
+class WriterResult(BaseModel):
+    proposal: Proposal
+    changed_section_ids: list[str]  # every section for a new proposal
+    check_also: list[str] = []  # other sections the user may want to update too
 
 
 class StoredVersion(BaseModel):

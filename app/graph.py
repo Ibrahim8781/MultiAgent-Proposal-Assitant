@@ -1,7 +1,10 @@
 """LangGraph wiring: one graph run per request, state kept in Postgres (no checkpointer).
 
-    router ─ new_proposal ──► intake -> research -> writer -> save -> render
-           └ anything else ─► END (the Slack handler replies from the route)
+    router ─ new_proposal ───► intake -> research -> writer ─┬─► save -> render
+           ├ change_request ─► revise ───────────────────────┘
+           └ anything else ──► END (the Slack handler replies from the route)
+
+A revision reuses the evidence saved with the version it changes (no new searches).
 
 Each node loads what it needs and returns only the state keys it adds. Nodes close over the
 database pool, so the state holds plain data only.
@@ -23,11 +26,16 @@ from app.models import (
     RequestKind,
     ResearchInput,
     ResearchResult,
+    RetrievedChunk,
+    RevisionRequest,
     Route,
     RouterInput,
     SectionRef,
+    StoredVersion,
     WriterInput,
+    WriterResult,
 )
+from app.rag import store
 from app.render import docx_renderer
 
 logger = logging.getLogger(__name__)
@@ -44,7 +52,10 @@ class RunState(TypedDict, total=False):
     sections: list[SectionRef]
     profile: ClientProfile
     research: ResearchResult
+    previous: StoredVersion  # the version a revision starts from
     proposal: Proposal
+    changed_section_ids: list[str]
+    check_also: list[str]
     version: int
     docx: bytes
 
@@ -91,11 +102,34 @@ def build_graph(pool: AsyncConnectionPool) -> Any:
         writer_input = WriterInput(
             session_id=state["session_id"], profile=state["profile"], research=state["research"]
         )
-        return {"proposal": await writer.run(writer_input)}
+        return _writer_output(await writer.run(writer_input))
+
+    async def revise_node(state: RunState) -> RunState:
+        session_id, route = state["session_id"], state["route"]
+        latest = await repo.latest_version(pool, session_id)
+        profile = await repo.load_client_profile(pool, session_id)
+        if latest is None or profile is None:
+            raise RuntimeError("change request routed without a draft and a client profile")
+        evidence = _saved_evidence(await store.get_chunks(pool, latest.chunk_ids))
+        revision = RevisionRequest(
+            current=latest.proposal, request=route.request, section_ids=route.section_ids
+        )
+        writer_input = WriterInput(
+            session_id=session_id, profile=profile, research=evidence, revision=revision
+        )
+        result = await writer.run(writer_input)
+        return {"profile": profile, "research": evidence, "previous": latest} | _writer_output(
+            result
+        )
 
     async def save_node(state: RunState) -> RunState:
+        route = state["route"]
         version = await repo.save_proposal_version(
-            pool, state["session_id"], state["proposal"], state["research"].chunk_ids()
+            pool,
+            state["session_id"],
+            state["proposal"],
+            state["research"].chunk_ids(),
+            change_note=route.request if route.kind == "change_request" else None,
         )
         logger.info("session=%s saved proposal version %d", state["session_id"], version)
         return {"version": version}
@@ -108,19 +142,41 @@ def build_graph(pool: AsyncConnectionPool) -> Any:
     graph.add_node("intake", intake_node)
     graph.add_node("research", research_node)
     graph.add_node("writer", writer_node)
+    graph.add_node("revise", revise_node)
     graph.add_node("save", save_node)
     graph.add_node("render", render_node)
     graph.add_edge(START, "router")
-    graph.add_conditional_edges("router", next_after_router, ["intake", END])
+    graph.add_conditional_edges("router", next_after_router, ["intake", "revise", END])
     graph.add_edge("intake", "research")
     graph.add_edge("research", "writer")
     graph.add_edge("writer", "save")
+    graph.add_edge("revise", "save")
     graph.add_edge("save", "render")
     graph.add_edge("render", END)
     return graph.compile()
 
 
 def next_after_router(state: RunState) -> str:
-    if state["route"].kind == "new_proposal":
+    kind = state["route"].kind
+    if kind == "new_proposal":
         return "intake"
+    if kind == "change_request":
+        return "revise"
     return END
+
+
+def _writer_output(result: WriterResult) -> RunState:
+    return {
+        "proposal": result.proposal,
+        "changed_section_ids": result.changed_section_ids,
+        "check_also": result.check_also,
+    }
+
+
+def _saved_evidence(chunks: list[RetrievedChunk]) -> ResearchResult:
+    """The evidence a version was written from, loaded by ID (no searches re-run)."""
+    return ResearchResult(
+        searches=[],
+        proposal_chunks=[chunk for chunk in chunks if chunk.source == "proposal"],
+        transcript_chunks=[chunk for chunk in chunks if chunk.source == "transcript"],
+    )

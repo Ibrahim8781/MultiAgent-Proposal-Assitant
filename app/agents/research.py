@@ -198,7 +198,7 @@ async def _fallback_search(
 def _evidence(
     searches: list[SearchRecord], hits: dict[UUID, RetrievedChunk], session_id: UUID
 ) -> ResearchResult:
-    ranked = sorted(hits.values(), key=lambda chunk: chunk.similarity, reverse=True)
+    ranked = sorted(hits.values(), key=lambda chunk: chunk.similarity or 0.0, reverse=True)
     result = ResearchResult(
         searches=searches,
         proposal_chunks=[c for c in ranked if c.source == "proposal"][:MAX_PROPOSAL_CHUNKS],
@@ -226,9 +226,10 @@ def summarise_hits(found: list[RetrievedChunk]) -> str:
 
 
 def describe_chunk(chunk: RetrievedChunk) -> str:
+    score = f" ({chunk.similarity:.2f})" if chunk.similarity is not None else ""
     if chunk.source == "transcript":
-        return f"call transcript ({chunk.similarity:.2f})"
-    return f"{chunk.client} / {chunk.heading} ({chunk.similarity:.2f})"
+        return f"call transcript{score}"
+    return f"{chunk.client} / {chunk.heading}{score}"
 
 
 def _format_brief(profile: ClientProfile) -> str:

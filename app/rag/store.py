@@ -116,3 +116,20 @@ async def search(
         )
         hits = await run_search(pool, query_vector, parameters | {"industries": None})
     return hits
+
+
+async def get_chunks(pool: AsyncConnectionPool, ids: list[UUID]) -> list[RetrievedChunk]:
+    """Chunks by ID, in the order given (the evidence saved with a proposal version). IDs that no
+    longer exist (a removed past proposal) are skipped."""
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "SELECT id, source, text, heading, section_types, client, industry, "
+            "NULL::float AS similarity FROM chunks WHERE id = ANY(%s)",
+            (ids,),
+        )
+        columns = [column.name for column in cursor.description or []]
+        found = {
+            row[0]: RetrievedChunk(**dict(zip(columns, row, strict=True)))
+            for row in await cursor.fetchall()
+        }
+    return [found[chunk_id] for chunk_id in ids if chunk_id in found]

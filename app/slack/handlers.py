@@ -166,6 +166,9 @@ def progress_message(node: str, output: dict[str, Any]) -> str | None:
     """What to post when a graph step finishes (None: nothing to say)."""
     if node == "router" and output["route"].kind == "new_proposal":
         return "Reading the call for client facts…"
+    if node == "router" and output["route"].kind == "change_request":
+        titles = section_titles(output["sections"], output["route"].section_ids)
+        return f"Revising {titles}…"
     if node == "intake":
         return f"{intake_summary(output['profile'])}\nSearching past proposals…"
     if node == "research":
@@ -185,7 +188,7 @@ def route_reply(route: Route, sections: list[SectionRef]) -> str:
             f"Which section should I change? The draft has: {titles}. "
             "Reply to this message in a thread, naming the section."
         )
-    if route.kind in ("question", "change_request"):
+    if route.kind == "question":
         return NOT_BUILT_REPLY.format(kind=route.kind.replace("_", " "))
     return HELP_REPLY
 
@@ -201,6 +204,26 @@ def delivery_comment(proposal: Proposal, version: int, research: ResearchResult)
     if sources := research.source_proposals():
         text += f"\nBased on: {', '.join(sources)}."
     return escape_slack(text)
+
+
+def revision_comment(
+    proposal: Proposal, version: int, previous: int, changed: list[str], check_also: list[str]
+) -> str:
+    """The message on a revised DOCX: what changed, and what else may need a look."""
+    sections = [SectionRef(id=s.id, title=s.title) for s in proposal.sections]
+    text = (
+        f"Draft v{version} of the proposal for {escape_slack(proposal.client)}. "
+        f"Changed: {section_titles(sections, changed)}. Every other section is as in v{previous}."
+    )
+    if check_also:
+        text += f"\nYou may also want to update: {section_titles(sections, check_also)}."
+    return text
+
+
+def section_titles(sections: list[SectionRef], section_ids: list[str]) -> str:
+    """'*Timeline*, *Investment*' for these IDs, in order. Escaped: titles are LLM text."""
+    by_id = {section.id: section.title for section in sections}
+    return ", ".join(f"*{escape_slack(by_id.get(i, i))}*" for i in section_ids)
 
 
 def is_shared_in(file_info: dict[str, Any], channel_id: str) -> bool:
@@ -362,7 +385,7 @@ async def _deliver(client: AsyncWebClient, reply: Reply, state: dict[str, Any]) 
         content=state["docx"],
         filename=proposal_filename(proposal.client, version),
         title=proposal.title,
-        initial_comment=delivery_comment(proposal, version, state["research"]),
+        initial_comment=_comment_for(state),
     )
     await _wait_until_shared(
         client, upload["files"][0]["id"], reply.channel_id, state["session_id"]
@@ -371,7 +394,23 @@ async def _deliver(client: AsyncWebClient, reply: Reply, state: dict[str, Any]) 
         open_questions_text(state["profile"]), blocks=review_blocks(state["profile"], version)
     )
     logger.info("session=%s delivered proposal v%d", state["session_id"], version)
+    if "previous" in state:
+        changed = ", ".join(state["changed_section_ids"])
+        return f"Delivered draft v{version}: revised {changed} ({state['route'].request})"
     return f"Delivered draft v{version} of the proposal."
+
+
+def _comment_for(state: dict[str, Any]) -> str:
+    proposal, version = state["proposal"], state["version"]
+    if "previous" not in state:
+        return delivery_comment(proposal, version, state["research"])
+    return revision_comment(
+        proposal,
+        version,
+        state["previous"].version,
+        state["changed_section_ids"],
+        state["check_also"],
+    )
 
 
 async def _wait_until_shared(

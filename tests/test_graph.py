@@ -7,7 +7,8 @@ import pytest
 from app import graph
 from app.agents import intake, research, router, writer
 from app.db import repo
-from app.models import Route
+from app.models import Route, StoredVersion, WriterResult
+from app.rag import store
 from tests.proposal_fixtures import make_proposal, research_result
 from tests.test_intake import make_profile
 
@@ -17,9 +18,18 @@ def fakes(monkeypatch):
     calls: list[str] = []
     profile, evidence, proposal = make_profile(), research_result(), make_proposal()
     route = {"value": Route(kind="new_proposal")}
+    stored = {"value": None}
 
     async def fake_latest_version(pool, session_id):
-        return None
+        return stored["value"]
+
+    async def fake_load_profile(pool, session_id):
+        calls.append("load profile")
+        return profile
+
+    async def fake_get_chunks(pool, ids):
+        calls.append("load evidence")
+        return []
 
     async def fake_has_transcripts(pool, session_id):
         return True
@@ -48,25 +58,31 @@ def fakes(monkeypatch):
         return evidence
 
     async def fake_writer(writer_input):
+        if writer_input.revision is not None:
+            calls.append("writer revise")
+            assert writer_input.revision.section_ids == ["timeline"]
+            return WriterResult(proposal=proposal, changed_section_ids=["timeline"])
         calls.append("writer")
         assert writer_input.research is evidence
-        return proposal
+        return WriterResult(proposal=proposal, changed_section_ids=[])
 
-    async def fake_save_version(pool, session_id, saved, chunk_ids):
-        calls.append("save version")
+    async def fake_save_version(pool, session_id, saved, chunk_ids, change_note=None):
+        calls.append(f"save version (note: {change_note})")
         return 3
 
     monkeypatch.setattr(repo, "latest_version", fake_latest_version)
     monkeypatch.setattr(repo, "has_transcripts", fake_has_transcripts)
     monkeypatch.setattr(repo, "recent_messages", fake_recent_messages)
     monkeypatch.setattr(router, "run", fake_router)
+    monkeypatch.setattr(repo, "load_client_profile", fake_load_profile)
+    monkeypatch.setattr(store, "get_chunks", fake_get_chunks)
     monkeypatch.setattr(repo, "list_transcripts", fake_list_transcripts)
     monkeypatch.setattr(intake, "run", fake_intake)
     monkeypatch.setattr(repo, "save_client_profile", fake_save_profile)
     monkeypatch.setattr(research, "run", fake_research)
     monkeypatch.setattr(writer, "run", fake_writer)
     monkeypatch.setattr(repo, "save_proposal_version", fake_save_version)
-    return calls, route
+    return calls, route, stored
 
 
 async def run_graph(kind: str, text: str = "") -> tuple[list[str], dict]:
@@ -80,7 +96,7 @@ async def run_graph(kind: str, text: str = "") -> tuple[list[str], dict]:
 
 
 async def test_upload_runs_every_proposal_step_in_order(fakes):
-    calls, _ = fakes
+    calls, _, _ = fakes
     nodes, final = await run_graph("upload")
     assert nodes == ["router", "intake", "research", "writer", "save", "render"]
     assert calls == [
@@ -90,15 +106,34 @@ async def test_upload_runs_every_proposal_step_in_order(fakes):
         "save profile",
         "research",
         "writer",
-        "save version",
+        "save version (note: None)",
     ]
     assert final["version"] == 3
     assert final["docx"].startswith(b"PK")  # a DOCX is a zip file
 
 
 async def test_routes_without_a_document_end_after_the_router(fakes):
-    calls, route = fakes
+    calls, route, _ = fakes
     route["value"] = Route(kind="clarify", request="change it")
     nodes, final = await run_graph("text", "change it")
     assert nodes == ["router"] and calls == ["router"]
     assert final["route"].kind == "clarify" and final["sections"] == []
+
+
+async def test_change_request_revises_saves_and_renders(fakes):
+    calls, route, stored = fakes
+    route["value"] = Route(kind="change_request", request="More detail", section_ids=["timeline"])
+    stored["value"] = StoredVersion(
+        version=2, status="approved", proposal=make_proposal(), chunk_ids=[]
+    )
+    nodes, final = await run_graph("text", "make the timeline more detailed")
+    assert nodes == ["router", "revise", "save", "render"]
+    assert calls == [
+        "router",
+        "load profile",
+        "load evidence",
+        "writer revise",
+        "save version (note: More detail)",
+    ]
+    assert final["previous"].version == 2 and final["changed_section_ids"] == ["timeline"]
+    assert final["docx"].startswith(b"PK")

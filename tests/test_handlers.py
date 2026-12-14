@@ -1,5 +1,6 @@
 import pytest
 
+from app.agents.writer import assign_section_ids
 from app.models import NamedFact, Quote, Route, SectionRef
 from app.slack.handlers import (
     HELP_REPLY,
@@ -15,10 +16,11 @@ from app.slack.handlers import (
     proposal_filename,
     request_text,
     review_blocks,
+    revision_comment,
     route_reply,
     upload_receipt,
 )
-from tests.proposal_fixtures import chunk, make_proposal, research_result
+from tests.proposal_fixtures import chunk, make_proposal, research_result, section
 from tests.test_intake import fact, make_profile
 
 HUMAN = {"channel": "C1", "user": "U1"}
@@ -178,3 +180,24 @@ def test_is_shared_in_public_or_private_channel():
     assert is_shared_in({"shares": {"private": {"D1": [{"ts": "1"}]}}}, "D1")
     assert not is_shared_in({"shares": {"public": {"C2": []}}}, "C1")
     assert not is_shared_in({}, "C1")
+
+
+def test_revision_comment_names_changed_and_related_sections():
+    proposal = make_proposal(
+        *assign_section_ids(
+            [section("Timeline <v2>", "timeline"), section("Next Steps", "next_steps")]
+        )
+    )
+    assert revision_comment(proposal, 3, 2, ["timeline-v2"], ["next-steps"]) == (
+        "Draft v3 of the proposal for Brightline Retail Group. Changed: *Timeline &lt;v2&gt;*. "
+        "Every other section is as in v2.\nYou may also want to update: *Next Steps*."
+    )
+    assert "also want" not in revision_comment(proposal, 3, 2, ["timeline-v2"], [])
+
+
+def test_progress_message_for_a_change_request_names_the_sections():
+    output = {
+        "route": Route(kind="change_request", section_ids=["timeline"]),
+        "sections": [SectionRef(id="timeline", title="Timeline & Phases")],
+    }
+    assert progress_message("router", output) == "Revising *Timeline &amp; Phases*…"

@@ -134,3 +134,15 @@ async def test_ingest_of_an_empty_folder_deletes_nothing(pool, tmp_path):
     before = await count_proposal_chunks(pool)
     assert await ingest.ingest_proposals(pool, tmp_path) == (0, 0, 0)
     assert await count_proposal_chunks(pool) == before
+
+
+async def test_get_chunks_keeps_the_given_order_and_skips_removed_ones(pool):
+    first = make_chunk(source="proposal", heading="BUDGET", client="A", industry="retail")
+    second = make_chunk(source="proposal", heading="TIMELINE", client="B", industry="retail")
+    await store.upsert_chunks(pool, [first, second], [direction(0), direction(1)])
+    try:
+        found = await store.get_chunks(pool, [second.id, uuid.uuid4(), first.id])
+        assert [c.id for c in found] == [second.id, first.id]
+        assert found[0].heading == "TIMELINE" and found[0].similarity is None
+    finally:
+        await delete_chunks(pool, [first.id, second.id])
