@@ -3,7 +3,7 @@
 Total budget: ~14 hours. **Cut line: hour 10.5.** Anything not working by then goes into the decision doc as "not finished".
 Rule: every milestone ends with a working app, passing tests and a git commit.
 
-**Current milestone: 5**
+**Current milestone: 6**
 
 ---
 
@@ -44,14 +44,15 @@ Rule: every milestone ends with a working app, passing tests and a git commit.
 - [x] `graph.py`: LangGraph StateGraph, intake → research → writer → save → render (pulled forward from M5; M5 adds the Router in front)
 - **Accept:** upload transcript → DOCX arrives in Slack in < ~3 min. Measure tokens used per proposal (record in DECISIONS). Done: 30 s, ~13–17K tokens.
 
-## M5: Router, questions, revisions, approval, new uploads (≈2h)
-- [ ] `router.py` (code rules + small LLM classifier) in front of the existing graph, with branches for questions and change requests
-- [ ] Question flow (answer with quotes)
-- [ ] Revision flow: Writer returns changed sections only; code merges by ID → v(N+1) → DOCX
-- [ ] Approve button; new upload in a session with a draft → summary + [Regenerate]
-- [ ] Skip a transcript already in the session (SHA-256 fingerprint of the text), reply "I already have this transcript" (README §9)
-- [ ] Router: reply only to mentions, DMs and the bot's own threads, not to every message (README §9)
-- **Accept:** "make the timeline section more detailed" → v2 DOCX; a test proves the other sections are byte-identical.
+## M5: Router, questions, revisions, approval, new uploads (≈2h) ✅
+- [x] `router.py` (code rules + small LLM classifier) in front of the existing graph, with branches for questions and change requests
+- [x] Question flow (answer with quotes; searches on gpt-oss-20b, answer on the main model)
+- [x] Revision flow: Writer returns changed sections only; code merges by ID → v(N+1) → DOCX
+- [x] Approve button; new upload in a session with a draft → summary + [Regenerate]
+- [x] Skip a transcript already in the session (SHA-256 fingerprint of the text), reply "I already have this transcript" (README §9); old rows fingerprinted at startup
+- [x] Router: reply only to mentions, DMs and the bot's own threads, not to every message (README §9)
+- [x] Found in the live demo and fixed: a failed upload is not kept (re-upload works); Intake answer made smaller (Groq cut it off for two calls); approval wording
+- **Accept:** "make the timeline section more detailed" → v2 DOCX; a test proves the other sections are byte-identical. Done: live v3 had 7/8 sections identical to v2 (checked in the DB), `test_merge_changes_only_the_revised_section_and_keeps_the_rest_identical`; still worked after a restart.
 
 ## M6: Hardening + submission (≈3h)
 - [ ] **First step (user decision, M5):** move all reply text and Block Kit builders from `slack/handlers.py` (~580 lines) into `app/slack/messages.py`, and escape `&`, `<`, `>` there, so every outgoing text is built and escaped in one place (security, README §9). Update CLAUDE.md's layout list
@@ -74,3 +75,4 @@ _One line per session: date, milestone, what was done, what is next._
 - 2026-12-14: M2: ingestion + retrieval done. 70 proposal sections indexed; second start embeds 0, no duplicates; eval hit rate 9/10 (miss: chat-style question, so Research must write search queries). Transcripts indexed on upload. Next: M3 Intake agent.
 - 2026-12-14: M3: Intake agent done. Live in Slack: budget + timeline conflicting with both quotes, shipping software missing, industry [retail, distribution], one Groq call (~7 s). Quote check caught paraphrased quotes on early runs; prompt fixed. Gemini fallback tested live. Next: M4 Research + Writer + DOCX.
 - 2026-12-14: M4: Research + Writer + DOCX done, wired as a LangGraph graph. Live in Slack: upload → DOCX in 30 s, "Based on: Northgate, Cornerstone", 3 yellow "To be confirmed" (budget, go-live, shipping), ~13.5K tokens. Found: gpt-oss has no parallel tool calls (Research became a capped loop); Groq rejects ~3/8 strict-JSON answers (now → Gemini); Slack posts files late (bot waits). A Northstar upload in Brightline's channel was ignored and Brightline v2 drafted: the planned M5/M6 items, kept where they are (user's choice). Next: M5 Router, questions, revisions, approval.
+- 2026-12-14: M5: Router, questions, revisions, approval, duplicate check, new upload + [Regenerate], built in 5 committed steps. Live 8-step demo in Slack passed, including a restart (question + revision from the DB alone): revisions 7–9 s, ~3–4K tokens each, other sections byte-identical. The demo found 6 problems; fixed now: failed upload blocked its own re-upload, Intake cut off for two calls (+ the "…" quote regression of that fix), small-model answer missing Q4, approval wording. Moved to M6: quote speaker check, renamed items in "what changed". Next: M6 (starts with the messages.py split + escaping).

@@ -166,3 +166,55 @@ Format: date, decision, why, what we gave up.
 - **Measured live (2 Writer runs, Northgate's budget in the evidence):** run 1 marked the $2,400/month and every cost line; run 2 marked only the total, and the check logged 5 unmarked figures. The model follows the rule only some of the time.
 - **Also seen in run 2:** the Writer named other clients' prices ("Northgate – $54k, Cornerstone – $48.5k") despite the "never copy another client's name" rule. Another job for the Reviewer agent (future work).
 - **Gave up:** a guarantee. Making the check a validation error (retry) or having code add the marker would enforce it; not done, to keep this fix small.
+
+### 2026-12-14: Router = code rules first, small LLM only for free text; the Router picks the sections
+- **Why:** uploads, buttons and "no transcript yet" are decided by code (free, can't be misread). Free text goes to `gpt-oss-20b`, which labels it (question / change_request / other) and names the section IDs a change is about. Code drops IDs the draft doesn't have; none left → the bot asks "which section?" (E8), never guesses.
+- **Rejected:** letting the Writer decide which sections to touch. Then "only that section changes" would depend on the model obeying. Now the Writer is only *shown* the target sections in full.
+- **Measured:** ~0.7–0.9K small-model tokens per message; live, 5/5 test messages routed right, including "do the same for the budget" (resolved from the last 4 messages, which the Router sees).
+- **Approve is not routed:** Slack already says which button was clicked, and approving needs no agent, so the handler does it directly.
+
+### 2026-12-14: The bot answers text only when spoken to; it replies where the user wrote
+- **Why:** README §9 gap: it answered every message in the channel. Now: a mention, a DM, or a reply in a thread the bot started. Uploads in the channel are always read. Replies go in the user's thread (Bolt's `say` does not do this by itself; checked in its source).
+- **Gave up:** a thread the *user* started under their own message is not followed unless they mention the bot again.
+
+### 2026-12-14: A revision shows the Writer only the target sections; code merges by ID; evidence is reused
+- **Why:** the Writer gets the full JSON of the sections to change and only the *titles* of the others, returns those sections, and `merge_sections` (pure, tested) replaces them by ID and copies every other section unchanged. `section_types` and position are kept by code. The evidence is the chunks saved with the version (`chunk_ids`), loaded by ID: no new searches.
+- **Related sections are suggested, not changed** (user's choice): the Writer lists `check_also` IDs ("you may also want to update: Next Steps").
+- **Measured live:** 3.3–4.3K main-model tokens, 5–9 s; untouched sections byte-identical (checked in the DB for v2→v3 and v3→v4).
+- **Gave up:** a request that needs another section's content ("make the timeline match the budget") can't see it; adding a new section isn't supported (the Router asks which section).
+
+### 2026-12-14: Only the latest draft can be approved; a later change is a new draft
+- **Why:** one `UPDATE … WHERE version = latest AND status = 'draft'` (double clicks and old buttons can't approve). After approval the button becomes "vN approved by @user". Every new draft after an approval says "vN is a new draft; vM stays the approved version until you approve vN" (user's rule).
+- **Fixed after the demo:** an old button when the latest version is already approved said "approve that one"; it now says it is already approved.
+
+### 2026-12-14: Questions: Research in question mode; evidence in the order found; answer on the main model
+- **How:** up to 3 searches on `gpt-oss-20b`, then one answer call that must quote the call word for word; quotes not found are dropped (the check moved to `Quote.appears_in`, shared with Intake).
+- **Found live:** hits ranked by score across searches pushed the right excerpt out: an off-topic search scored 0.73, the first search's right answer 0.59. Question evidence now keeps hits in the order found (up to 5 call excerpts). The model also once searched for a label copied from the hit summary; summaries were relabelled.
+- **Answer on the main model (user's choice):** the small model, live, answered the deadline question without Jenny's Q4. Main model: both Q3 and Q4, ~2.2K main tokens per question.
+- **Still open (M6):** the speaker of a quote is not checked; live, Marcus's words were credited to Jenny.
+
+### 2026-12-14: Duplicate transcripts caught by a SHA-256 fingerprint; old rows filled at startup
+- **Why:** README §9 gap. The text (whitespace collapsed) is hashed; a unique index on (session, hash) plus `INSERT … ON CONFLICT DO NOTHING` makes "already have it" one atomic statement. The column was added with an idempotent `ALTER TABLE … ADD COLUMN IF NOT EXISTS` (no migration tool).
+- **Backfill in code at startup (user's condition):** rows saved before fingerprints get one, so it works for anyone who runs the project. An old duplicate upload is left without one (the unique index allows one copy).
+
+### 2026-12-14: A new upload into a session with a draft: Intake only, "what changed", [Regenerate proposal]
+- **Why:** the draft is never overwritten without asking (human in the loop). Regenerate reruns Research + Writer from the stored client facts (no second Intake call).
+- **"What changed" compares statuses only** (new topics, status changes, new people). Each Intake run rewords values, so comparing text would report changes that aren't there.
+- **Found live (M6):** a renamed item ("Shipping software" → "ShipStation") shows as "New" instead of "missing → present", because items are matched by name.
+
+### 2026-12-14: A failed upload is not kept
+- **Found live:** Intake failed (Groq cut off, Gemini 503), the bot said "upload it again", and the re-upload was refused as a duplicate. Now any failure while processing an upload removes the transcripts it saved (row + chunk IDs recomputed from the transcript ID), so the message is true. DB test with a failing graph.
+- **Rejected:** a [Try again] button (user's choice: simpler to not count a failed upload as received).
+- **Gave up:** if the Writer fails after Intake saved new facts, the profile keeps them until the re-upload rewrites it.
+
+### 2026-12-14: Intake answers smaller: low reasoning effort, 1 quote per fact (2 for a conflict)
+- **Found live:** with two transcripts, Groq stopped at the output limit before the last field (`json_validate_failed`, "max completion tokens reached").
+- **Checked the docs first:** Groq does not document the default `max_completion_tokens` for gpt-oss-120b, whether reasoning counts toward it, or whether a high limit is reserved against the 8K tokens/minute. So the limit was not raised blindly. Documented: `reasoning_effort` low/medium/high, default medium.
+- **Chosen:** `reasoning_effort="low"` for Intake (extraction needs little reasoning) and at most 1 short quote per fact, **2 for a conflicting fact (one per side)**, capped in code after verification. The 2 for conflicts deviates from the user's "1 per fact" on purpose, to keep R3's "both quotes" (flagged to the user). Live: 5.6K tokens, 1.5K out, no cut-off.
+- **Regression found and fixed:** "keep quotes short" made the model cut quotes with "…", and 3 were dropped. The prompt now says to pick a shorter continuous piece. Not re-run live (token budget).
+
+### 2026-12-14: Demo data cleaned in the dev database, row by row
+- The Northstar call uploaded by mistake into the Brightline channel (1 transcript + 9 chunks) and the stuck follow-up from the failed upload (1 + 4) were deleted, after the counts were shown to the user. Chunk IDs were recomputed from the transcript ID, so nothing else was touched.
+
+### 2026-12-14: Tokens (measured, M5)
+- Router ~0.8K (small model) per message. Question: ~3K small + ~2.2K main. Revision: 3.3–4.3K main. New upload with a draft: Intake ~5.6K main. Regenerate: Research ~5.8K small + Writer ~4.9K main. The whole M5 session used about 25K main-model tokens, plus one failed Groq call Groq doesn't report.

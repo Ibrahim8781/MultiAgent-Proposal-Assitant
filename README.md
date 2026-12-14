@@ -29,7 +29,7 @@ Slack message ──► Router ─ question ────────► Research
 |---|---|---|---|
 | **Router** | Work out what the user wants | Plain code for file uploads and button clicks. A small LLM call only for free text: `question` / `change_request` / `other`. | 0–1 (small model) |
 | **Intake** | Turn transcripts into structured client facts | Extracts company, industry, problem, goals, budget, timeline, stakeholders, integrations, constraints. **Every field has a status** (`present` / `missing` / `conflicting`) **and a supporting quote**. Code checks each quote really is in the transcript; a fact left without one is flagged "unverified". | 1 |
-| **Research** | Find evidence in the knowledge base | **Tool calling:** the LLM is given `search_past_proposals(query, section_type?, industry?)` and `search_transcript(query)` and decides which searches to run. The code runs them. Groq's gpt-oss models ask for **one search per reply** (no parallel tool calls), so it is a small loop: after each search the model sees a short summary of the hits (client, heading, score, first words) and picks the next search or stops. Code guards: **at most 5 searches**, repeated or invalid searches are skipped and still counted, and hitting the cap never fails the run. The Writer gets the **full text** of the best hits (up to 6 proposal sections + 3 parts of the call). For a question, it answers from what it found and quotes the source. Runs on the small `gpt-oss-20b`, whose rate limit is separate from the Writer's. | up to 5 small (~1K tokens each) |
+| **Research** | Find evidence in the knowledge base | **Tool calling:** the LLM is given `search_past_proposals(query, section_type?, industry?)` and `search_transcript(query)` and decides which searches to run. The code runs them. Groq's gpt-oss models ask for **one search per reply** (no parallel tool calls), so it is a small loop: after each search the model sees a short summary of the hits (client, heading, score, first words) and picks the next search or stops. Code guards: **at most 5 searches**, repeated or invalid searches are skipped and still counted, and hitting the cap never fails the run. The Writer gets the **full text** of the best hits (up to 6 proposal sections + 3 parts of the call). **For a question:** up to 3 searches, hits kept in the order found (scores from different searches don't compare), then one answer call on the main model that quotes the call; code keeps only quotes found word for word. Runs on the small `gpt-oss-20b`, whose rate limit is separate from the Writer's. | up to 5 small (~1K tokens each) |
 | **Writer** | Write or revise the proposal | **New proposal:** decides the outline (from the structure of similar past proposals), then drafts every section in one structured output. **Revision:** returns only the sections that change, matched by ID. | 1 |
 
 **A new proposal costs 1 Intake + up to 5 small Research + 1 Writer calls, about 13–17K tokens** (measured, see DECISIONS.md). That satisfies "no single LLM call does everything" and still fits the free-tier limits: the main model handles ~20 proposals a day, and Research uses a different model with its own limit.
@@ -53,14 +53,14 @@ Slack message ──► Router ─ question ────────► Research
 **If the session already has a proposal**, a new upload **does not overwrite it**. Intake re-runs over *all* transcripts in the session, the bot summarises what changed (new facts, new conflicts), and offers **[Regenerate proposal]**. The user decides. This is the human-in-the-loop step.
 
 ### B. Question: *"What did the client say about their deadline?"*
-Research searches the transcript (and past proposals if relevant) → answers with quotes and speaker names. The proposal is not touched.
+Research searches the transcript (and past proposals if relevant) → answers with quotes and speaker names. The proposal is not touched. The bot answers only when spoken to: a mention, a DM, or a reply in its own thread; it replies where the user wrote.
 
 ### C. Change request: *"Make the timeline section more detailed"*
-Writer receives the current proposal, the request, and the research results saved with that proposal → returns the changed section(s) → the code merges them into **version N+1** → the new DOCX is delivered.
-If it is unclear which section is meant, the bot **asks instead of guessing**.
+The Router names the section(s) and code checks they exist. The Writer receives the full text of **only those sections** (the others by title), the request, and the research results saved with that proposal → returns the changed section(s) and suggests other sections that may need a matching change → the code merges them by ID into **version N+1** → the new DOCX is delivered, saying what changed.
+If it is unclear which section is meant, the bot **asks instead of guessing**. The Router sees the last 4 messages, so "do the same for the budget" works.
 
 ### Human in the loop
-Every delivery is a **draft** until the consultant clicks **[Approve]**. A later change creates a new draft version. All versions are kept.
+Every delivery is a **draft** until the consultant clicks **[Approve]**. Only the latest draft can be approved. A later change creates a new draft version, and the bot says which version stays approved. All versions are kept.
 
 ---
 
@@ -199,18 +199,16 @@ The test transcript contains deliberate contradictions. The system surfaces them
 | LLM tagging of past proposals' industry | A 10-file library is tagged by hand in `metadata.json` for free and repeatably | When the library grows, an LLM proposes the industry (from the fixed list) for new files and a person confirms it |
 
 ### Known gaps in upload handling (found by testing milestone 1)
-Found by uploading real and deliberately bad files. Each one is understood and has a planned fix; none is built yet. Ordered by risk.
+Found by uploading real and deliberately bad files. Each one is understood and has a planned fix; none below is built yet. Ordered by risk. (Fixed in M5 and removed from this list: the same transcript stored twice, now caught by a SHA-256 fingerprint; the bot replying to every message, now only mentions, DMs and its own threads.)
 
 | Gap | What happens today | Why it matters | Next step |
 |---|---|---|---|
 | **Transcript text echoed into Slack unescaped** | The upload reply repeats the `Company:` line and the filename as written | A transcript with `Company: <!channel>` makes the bot ping the whole channel. Transcripts are untrusted data | Escape `&`, `<`, `>` in every piece of user-supplied text the bot posts (Slack's own rule). Do in M6 |
-| **Same transcript uploaded twice is stored twice** | Repeats are detected by Slack file ID, and every upload gets a new ID | Intake would read the same call twice: wasted tokens, facts counted double | Store a SHA-256 fingerprint of the text, unique per session; reply "I already have this transcript" |
 | **Far-too-short files accepted** | A file containing only `a` was saved as a 1-word transcript | Intake would run on nothing and report every field as `missing` | Minimum length (about 50 words, in config); reply "too short to be a call transcript" |
 | **Text that isn't a conversation is accepted** | Any `.txt`/`.md`/`.docx` with words passes | A recipe or contract would go through the whole pipeline | Check for speaker turns (`Name: …` lines); otherwise ask the user to confirm |
 | **NUL characters crash the save** | Postgres text columns reject the `\x00` character; the user gets the generic "something went wrong" | A badly exported file fails with no useful explanation | Strip `\x00` before saving |
 | **Non-UTF-8 text files are rejected** | Files saved in the old Windows encoding (cp1252) get "re-save it as UTF-8" | Common when exporting from Word or older tools; avoidable friction | Fall back to cp1252 decoding and log that it happened |
 | **Word tables are ignored** | `.docx` reading takes paragraphs only | Zoom/Teams exports often put speaker turns in a table, which would come through as empty or partial | Read table cells in document order as well |
-| **Bot replies to every message in the channel** | Any human text gets the "upload a transcript" hint | Noisy in a busy channel | Reply only to mentions, DMs and threads the bot started (M5 router) |
 | **Event-ID table grows forever** | Every handled Slack event ID is kept | Slow, unbounded growth | Delete IDs older than 7 days on startup (Slack stops retrying after minutes) |
 | **`/health` ignores Slack** | Reports `ok` when the database answers, even if the Slack connection dropped | Monitoring would miss a bot that is silently offline | Include the Socket Mode connection state |
 | **No way to delete a client's data** | Transcripts stay in the database after the file is deleted in Slack | Client calls are confidential; deletion requests can't be honoured without SQL | A "forget this channel" command that deletes the session (cascades to everything) |
@@ -258,5 +256,5 @@ curl http://127.0.0.1:8000/health   # {"status":"ok","database":true}
 | 2 | Ingestion + retrieval | Test queries return the right sections; filters and fallback work | ✅ |
 | 3 | Intake agent | Flags the budget and timeline conflicts on the sample transcript | ✅ |
 | 4 | Research + Writer + DOCX delivery | **Upload → DOCX arrives in Slack** (minimum working system) | ✅ |
-| 5 | Router, questions, section revisions, approval | Change request → revised DOCX, other sections unchanged | ⏳ |
+| 5 | Router, questions, section revisions, approval | Change request → revised DOCX, other sections unchanged | ✅ |
 | 6 | Edge cases, tests, decision doc, demo | Fresh clone runs end to end | ⏳ |
