@@ -61,7 +61,7 @@ Rule: every milestone ends with a working app, passing tests and a git commit.
 - [ ] Edge cases from README §7: per-session lock, file type/size checks, different-company warning, friendly errors
 - [ ] Reject files under ~50 words; strip `\x00` before saving (README §9)
 - [ ] README "Running locally" verified from a fresh clone
-- [ ] `docs/DECISION_DOC.md` (1–2 pages, honest about what is unfinished)
+- [x] `docs/DECISION_DOC.md` (1–2 pages, honest about what is unfinished); update §3 if the M6 extras get built
 - [ ] Demo video (3–5 min): upload → proposal → change request → revised DOCX
 - [ ] `/code-review`, `/security-review`; final commit and push
 

@@ -86,5 +86,5 @@ Status: ⏳ not started · 🔨 in progress · ✅ done and verified · ⚠️ p
 |---|---|---|
 | D1 | Private GitHub repo, access shared | ⚠️ repo created, share at the end |
 | D2 | README: how to run, env vars, setup steps | ⚠️ drafted; verify from a fresh clone in M6 |
-| D3 | Decision doc (1–2 pages): architecture, decisions, **what's unfinished and why** | ⏳ M6 `docs/DECISION_DOC.md` |
+| D3 | Decision doc (1–2 pages): architecture, decisions, **what's unfinished and why** | ✅ 2026-12-14: `docs/DECISION_DOC.md` (~2 pages): architecture, 9 decisions with trade-offs, unfinished work and why, next steps. Update §3 if the M6 extras are built |
 | D4 | Demo video 3–5 min: upload → proposal → change request → revised DOCX | ⏳ M6 |
