@@ -129,3 +129,27 @@ async def test_recent_messages_are_the_last_n_oldest_first(pool):
         assert await repo.recent_messages(pool, session_id, 2) == ["assistant: two", "user: three"]
     finally:
         await delete_rows(pool, "DELETE FROM sessions WHERE slack_channel_id = %s", channel_id)
+
+
+async def test_only_the_latest_draft_can_be_approved(pool):
+    channel_id = f"CTEST{uuid.uuid4().hex[:8]}"
+    try:
+        session_id = await repo.get_or_create_session(pool, channel_id)
+        assert await repo.approve_version(pool, session_id, 1) is False  # no versions yet
+        await repo.save_proposal_version(pool, session_id, make_proposal(), [])
+        await repo.save_proposal_version(pool, session_id, make_proposal(), [])
+        assert await repo.latest_approved_version(pool, session_id) is None
+
+        assert await repo.approve_version(pool, session_id, 1) is False  # outdated
+        assert await repo.approve_version(pool, session_id, 2) is True
+        assert await repo.approve_version(pool, session_id, 2) is False  # double click
+        assert (await repo.latest_version(pool, session_id)).status == "approved"
+        assert await repo.latest_approved_version(pool, session_id) == 2
+
+        # A later change is a new draft; v2 stays approved.
+        await repo.save_proposal_version(pool, session_id, make_proposal(), [], "More detail")
+        latest = await repo.latest_version(pool, session_id)
+        assert (latest.version, latest.status) == (3, "draft")
+        assert await repo.latest_approved_version(pool, session_id) == 2
+    finally:
+        await delete_rows(pool, "DELETE FROM sessions WHERE slack_channel_id = %s", channel_id)

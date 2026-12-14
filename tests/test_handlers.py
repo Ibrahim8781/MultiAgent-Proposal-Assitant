@@ -1,11 +1,14 @@
 import pytest
 
 from app.agents.writer import assign_section_ids
-from app.models import NamedFact, Quote, Route, SectionRef
+from app.models import NamedFact, Quote, Route, SectionRef, StoredVersion
 from app.slack.handlers import (
     HELP_REPLY,
     NO_TRANSCRIPT_REPLY,
     Reply,
+    approval_note,
+    approval_reply,
+    approved_blocks,
     classify_message,
     delivery_comment,
     escape_slack,
@@ -201,3 +204,35 @@ def test_progress_message_for_a_change_request_names_the_sections():
         "sections": [SectionRef(id="timeline", title="Timeline & Phases")],
     }
     assert progress_message("router", output) == "Revising *Timeline &amp; Phases*…"
+
+
+def stored(version: int, status: str = "draft") -> StoredVersion:
+    return StoredVersion(version=version, status=status, proposal=make_proposal(), chunk_ids=[])
+
+
+@pytest.mark.parametrize(
+    ("clicked", "approved", "latest", "expected"),
+    [
+        (2, True, None, "Draft v2 approved. Any later change will create a new draft."),
+        (1, False, stored(2), "v1 is outdated; the latest draft is v2. Approve that one."),
+        (2, False, stored(2, "approved"), "v2 is already approved."),
+        (3, False, stored(2), "I can't find v3 of the proposal."),
+        (1, False, None, "I can't find v1 of the proposal."),
+    ],
+)
+def test_approval_reply(clicked, approved, latest, expected):
+    assert approval_reply(clicked, approved, latest) == expected
+
+
+def test_approved_blocks_replace_the_button_with_a_note():
+    message = {"blocks": review_blocks(make_profile(), 2)}
+    blocks = approved_blocks(message, 2, "U1")
+    assert [b["type"] for b in blocks] == ["section", "context"]
+    assert blocks[1]["elements"][0]["text"] == ":white_check_mark: v2 approved by <@U1>"
+
+
+def test_approval_note_only_when_an_earlier_version_is_approved():
+    assert approval_note(3, None) == ""
+    assert approval_note(3, 2) == (
+        "\nv3 is a new draft; v2 stays the approved version until you approve v3."
+    )

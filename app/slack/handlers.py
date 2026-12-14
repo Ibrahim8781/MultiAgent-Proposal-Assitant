@@ -25,7 +25,15 @@ from app import llm
 from app.config import settings
 from app.db import repo
 from app.graph import build_graph
-from app.models import ClientProfile, Proposal, RequestKind, ResearchResult, Route, SectionRef
+from app.models import (
+    ClientProfile,
+    Proposal,
+    RequestKind,
+    ResearchResult,
+    Route,
+    SectionRef,
+    StoredVersion,
+)
 from app.rag import ingest
 from app.slack import files
 
@@ -60,7 +68,7 @@ HELP_REPLY = (
     'and change sections of the draft ("make the timeline section more detailed").'
 )
 NOT_BUILT_REPLY = "Understood ({kind}), but I can't do that yet: it arrives in the next version."
-APPROVE_NOT_READY_REPLY = "Thanks! Approving drafts arrives in the next version of the bot."
+APPROVE_FAILURE_REPLY = "Sorry, something went wrong on my side while approving. Please try again."
 APPROVE_ACTION_ID = "approve_proposal"
 # Slack shows an uploaded file a moment after the upload call returns; wait up to 5 s for it.
 SHARE_CHECK_SECONDS = 0.5
@@ -220,6 +228,34 @@ def revision_comment(
     return text
 
 
+def approval_note(version: int, approved_version: int | None) -> str:
+    """Said with every new draft once an earlier version was approved."""
+    if approved_version is None:
+        return ""
+    return (
+        f"\nv{version} is a new draft; v{approved_version} stays the approved version until you "
+        f"approve v{version}."
+    )
+
+
+def approval_reply(clicked: int, approved: bool, latest: StoredVersion | None) -> str:
+    if approved:
+        return f"Draft v{clicked} approved. Any later change will create a new draft."
+    if latest is None or latest.version < clicked:
+        return f"I can't find v{clicked} of the proposal."
+    if latest.version > clicked:
+        return f"v{clicked} is outdated; the latest draft is v{latest.version}. Approve that one."
+    return f"v{clicked} is already approved."
+
+
+def approved_blocks(message: dict[str, Any], version: int, user_id: str) -> list[dict[str, Any]]:
+    """The review message after approval: the [Approve] button becomes a note, so it can't be
+    clicked again."""
+    kept = [block for block in message.get("blocks", []) if block.get("type") != "actions"]
+    note = f":white_check_mark: v{version} approved by <@{user_id}>"
+    return kept + [{"type": "context", "elements": [{"type": "mrkdwn", "text": note}]}]
+
+
 def section_titles(sections: list[SectionRef], section_ids: list[str]) -> str:
     """'*Timeline*, *Investment*' for these IDs, in order. Escaped: titles are LLM text."""
     by_id = {section.id: section.title for section in sections}
@@ -284,10 +320,11 @@ def build_app(pool: AsyncConnectionPool) -> AsyncApp:
             await run_request(pool, graph, client, reply, "upload")
 
     @app.action(APPROVE_ACTION_ID)
-    async def on_approve(ack: AsyncAck, say: AsyncSay) -> None:
-        # Stub until approval is built: acknowledged so Slack shows no error on the button.
+    async def on_approve(
+        ack: AsyncAck, body: dict[str, Any], say: AsyncSay, client: AsyncWebClient
+    ) -> None:
         await ack()
-        await say(APPROVE_NOT_READY_REPLY)
+        await approve(pool, client, say, body)
 
     @app.event("app_mention")
     async def on_mention() -> None:
@@ -331,6 +368,35 @@ async def receive_transcript(
         return FAILURE_REPLY, None
     logger.info("session=%s saved transcript %s (%d words)", session_id, filename, word_count)
     return upload_receipt(filename, files.find_company_name(text), word_count), session_id
+
+
+async def approve(
+    pool: AsyncConnectionPool, client: AsyncWebClient, say: AsyncSay, body: dict[str, Any]
+) -> None:
+    """[Approve vN] clicked: approve it if it is the latest draft, otherwise say why not."""
+    channel_id, message = body["channel"]["id"], body.get("message", {})
+    reply = Reply(say, channel_id, message.get("thread_ts"))
+    session_id = None
+    try:
+        version = int(body["actions"][0]["value"])
+        session_id = await repo.get_or_create_session(pool, channel_id)
+        approved = await repo.approve_version(pool, session_id, version)
+        latest = None if approved else await repo.latest_version(pool, session_id)
+        answer = approval_reply(version, approved, latest)
+        if approved and message.get("ts"):
+            await client.chat_update(
+                channel=channel_id,
+                ts=message["ts"],
+                text=answer,
+                blocks=approved_blocks(message, version, body["user"]["id"]),
+            )
+        await reply(answer)
+        await repo.save_message(pool, session_id, "assistant", answer)
+        logger.info("session=%s approve v%d: %s", session_id, version, answer)
+    except Exception:
+        # Boundary: DB and Slack errors end here.
+        logger.exception("session=%s approve failed", session_id)
+        await reply(APPROVE_FAILURE_REPLY)
 
 
 async def run_request(
@@ -403,14 +469,16 @@ async def _deliver(client: AsyncWebClient, reply: Reply, state: dict[str, Any]) 
 def _comment_for(state: dict[str, Any]) -> str:
     proposal, version = state["proposal"], state["version"]
     if "previous" not in state:
-        return delivery_comment(proposal, version, state["research"])
-    return revision_comment(
-        proposal,
-        version,
-        state["previous"].version,
-        state["changed_section_ids"],
-        state["check_also"],
-    )
+        comment = delivery_comment(proposal, version, state["research"])
+    else:
+        comment = revision_comment(
+            proposal,
+            version,
+            state["previous"].version,
+            state["changed_section_ids"],
+            state["check_also"],
+        )
+    return comment + approval_note(version, state.get("approved_version"))
 
 
 async def _wait_until_shared(

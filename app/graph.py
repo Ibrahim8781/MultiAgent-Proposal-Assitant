@@ -57,6 +57,7 @@ class RunState(TypedDict, total=False):
     changed_section_ids: list[str]
     check_also: list[str]
     version: int
+    approved_version: int | None  # an earlier version that stays approved, if any
     docx: bytes
 
 
@@ -132,7 +133,8 @@ def build_graph(pool: AsyncConnectionPool) -> Any:
             change_note=route.request if route.kind == "change_request" else None,
         )
         logger.info("session=%s saved proposal version %d", state["session_id"], version)
-        return {"version": version}
+        approved = await repo.latest_approved_version(pool, state["session_id"])
+        return {"version": version, "approved_version": approved}
 
     async def render_node(state: RunState) -> RunState:
         return {"docx": docx_renderer.render_proposal(state["proposal"], state["version"])}

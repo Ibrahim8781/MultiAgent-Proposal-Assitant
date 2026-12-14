@@ -27,6 +27,9 @@ def fakes(monkeypatch):
         calls.append("load profile")
         return profile
 
+    async def fake_latest_approved(pool, session_id):
+        return stored["value"].version if stored["value"] else None
+
     async def fake_get_chunks(pool, ids):
         calls.append("load evidence")
         return []
@@ -76,6 +79,7 @@ def fakes(monkeypatch):
     monkeypatch.setattr(router, "run", fake_router)
     monkeypatch.setattr(repo, "load_client_profile", fake_load_profile)
     monkeypatch.setattr(store, "get_chunks", fake_get_chunks)
+    monkeypatch.setattr(repo, "latest_approved_version", fake_latest_approved)
     monkeypatch.setattr(repo, "list_transcripts", fake_list_transcripts)
     monkeypatch.setattr(intake, "run", fake_intake)
     monkeypatch.setattr(repo, "save_client_profile", fake_save_profile)
@@ -136,4 +140,5 @@ async def test_change_request_revises_saves_and_renders(fakes):
         "save version (note: More detail)",
     ]
     assert final["previous"].version == 2 and final["changed_section_ids"] == ["timeline"]
+    assert final["approved_version"] == 2
     assert final["docx"].startswith(b"PK")

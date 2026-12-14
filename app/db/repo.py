@@ -206,3 +206,29 @@ async def recent_messages(pool: AsyncConnectionPool, session_id: UUID, limit: in
         )
         rows = await cursor.fetchall()
     return [f"{role}: {text}" for role, text in reversed(rows)]
+
+
+async def approve_version(pool: AsyncConnectionPool, session_id: UUID, version: int) -> bool:
+    """Approve `version` if it is the session's latest version and still a draft. One statement,
+    so a double click or a newer version arriving at the same moment cannot approve an old one.
+    False: outdated, already approved, or unknown (the caller explains which)."""
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "UPDATE proposal_versions SET status = 'approved' "
+            "WHERE session_id = %(session_id)s AND version = %(version)s AND status = 'draft' "
+            "AND version = (SELECT MAX(version) FROM proposal_versions "
+            "WHERE session_id = %(session_id)s) RETURNING version",
+            {"session_id": session_id, "version": version},
+        )
+        return await cursor.fetchone() is not None
+
+
+async def latest_approved_version(pool: AsyncConnectionPool, session_id: UUID) -> int | None:
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "SELECT MAX(version) FROM proposal_versions "
+            "WHERE session_id = %s AND status = 'approved'",
+            (session_id,),
+        )
+        row = await cursor.fetchone()
+        return row[0] if row else None
