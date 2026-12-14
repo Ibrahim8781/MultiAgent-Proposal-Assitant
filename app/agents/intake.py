@@ -26,10 +26,11 @@ For every fact, choose a status:
 
 Rules:
 - Never guess or invent. If something is not in the transcript, it is missing.
-- Evidence: at most ONE quote per fact (two for a conflicting fact, one per side), and keep each
-  quote short: the few words that prove the fact, under 25 words.
+- Evidence: at most ONE quote per fact (two for a conflicting fact, one per side), under 25
+  words each.
 - Quotes are copied character for character from the transcript: one continuous piece of text.
-  Never merge or rephrase; quotes are checked against the text and any quote not found word for
+  To keep a quote short, choose a shorter continuous piece; never skip words with "..." or "…",
+  never merge or rephrase. Quotes are checked against the text and any quote not found word for
   word is discarded. Use the speaker's name as written.
 - For facts stated in the transcript header (company, participants), quote the header text and
   use "Transcript header" as the speaker.

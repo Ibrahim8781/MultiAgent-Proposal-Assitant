@@ -55,6 +55,8 @@ Rule: every milestone ends with a working app, passing tests and a git commit.
 
 ## M6: Hardening + submission (≈3h)
 - [ ] **First step (user decision, M5):** move all reply text and Block Kit builders from `slack/handlers.py` (~580 lines) into `app/slack/messages.py`, and escape `&`, `<`, `>` there, so every outgoing text is built and escaped in one place (security, README §9). Update CLAUDE.md's layout list
+- [ ] **Quote speaker check (found in the M5 demo):** a quote's words are verified but not who said them; live, Marcus's "Q4 is where we'd actually land" was credited to Jenny. Check the quote sits in a turn that starts with that speaker's name (Intake and question answers)
+- [ ] **Renamed items in "what changed" (found in the M5 demo):** `changes_since` matches integrations/constraints by name, so "Shipping software" (missing) re-named "ShipStation" (present) shows as "New" instead of "missing → present"
 - [ ] Edge cases from README §7: per-session lock, file type/size checks, different-company warning, friendly errors
 - [ ] Reject files under ~50 words; strip `\x00` before saving (README §9)
 - [ ] README "Running locally" verified from a fresh clone

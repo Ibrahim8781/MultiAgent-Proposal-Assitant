@@ -181,3 +181,17 @@ async def test_evidence_is_capped_after_verification_and_uses_low_reasoning(fake
     assert profile.problem.quotes == [fifty]
     assert profile.budget.quotes == [fifty, fifty]
     assert fake_llm["kwargs"]["reasoning_effort"] == "low"
+
+
+def test_prompt_forbids_shortening_quotes_with_an_ellipsis():
+    """Seen live: after "keep quotes short" was added, the model cut quotes with "...", and the
+    word-for-word check rightly dropped them (3 facts became "unverified")."""
+    assert 'never skip words with "..." or "…"' in intake.SYSTEM_PROMPT
+    assert "choose a shorter continuous piece" in intake.SYSTEM_PROMPT
+
+
+async def test_quote_with_a_skipped_part_is_dropped(fake_llm):
+    skipped = Quote(speaker="Marcus", text="We've set aside ... signed off on")
+    fake_llm["profile"] = make_profile(problem=fact(quotes=[skipped]))
+    profile = await intake.run(intake_input())
+    assert profile.problem.quotes == []
