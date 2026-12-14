@@ -26,6 +26,7 @@ from app.config import settings
 from app.db import repo
 from app.graph import build_graph
 from app.models import (
+    Answer,
     ClientProfile,
     Proposal,
     RequestKind,
@@ -67,7 +68,6 @@ HELP_REPLY = (
     'I can answer questions about the call ("what did the client say about their deadline?") '
     'and change sections of the draft ("make the timeline section more detailed").'
 )
-NOT_BUILT_REPLY = "Understood ({kind}), but I can't do that yet: it arrives in the next version."
 APPROVE_FAILURE_REPLY = "Sorry, something went wrong on my side while approving. Please try again."
 APPROVE_ACTION_ID = "approve_proposal"
 # Slack shows an uploaded file a moment after the upload call returns; wait up to 5 s for it.
@@ -177,6 +177,8 @@ def progress_message(node: str, output: dict[str, Any]) -> str | None:
     if node == "router" and output["route"].kind == "change_request":
         titles = section_titles(output["sections"], output["route"].section_ids)
         return f"Revising {titles}…"
+    if node == "router" and output["route"].kind == "question":
+        return "Searching the call…"
     if node == "intake":
         return f"{intake_summary(output['profile'])}\nSearching past proposals…"
     if node == "research":
@@ -196,9 +198,16 @@ def route_reply(route: Route, sections: list[SectionRef]) -> str:
             f"Which section should I change? The draft has: {titles}. "
             "Reply to this message in a thread, naming the section."
         )
-    if route.kind == "question":
-        return NOT_BUILT_REPLY.format(kind=route.kind.replace("_", " "))
     return HELP_REPLY
+
+
+def answer_message(answer: Answer) -> str:
+    """The answer, then each verified quote as a Slack block quote."""
+    lines = [escape_slack(answer.text)]
+    for quote in answer.quotes:
+        lines.append(f"> “{escape_slack(quote.text)}” ({escape_slack(quote.speaker)})")
+    text = "\n".join(lines)
+    return text if len(text) <= MAX_BLOCK_TEXT else text[:MAX_BLOCK_TEXT] + "…"
 
 
 def proposal_filename(client: str, version: int) -> str:
@@ -418,6 +427,9 @@ async def run_request(
         state = await _run_with_progress(graph, reply, request)
         if "docx" in state:
             answer = await _deliver(client, reply, state)
+        elif "answer" in state:
+            answer = answer_message(state["answer"])
+            await reply(answer)
         else:
             answer = route_reply(state["route"], state.get("sections", []))
             await reply(answer)

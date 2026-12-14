@@ -4,7 +4,15 @@ import pytest
 
 from app import llm
 from app.agents import intake
-from app.models import ClientProfile, Fact, IntakeInput, NamedFact, Quote, TranscriptText
+from app.models import (
+    ClientProfile,
+    Fact,
+    IntakeInput,
+    NamedFact,
+    Quote,
+    TranscriptText,
+    normalise_for_quotes,
+)
 
 TRANSCRIPT = """Company: Brightline Retail Group
 
@@ -55,7 +63,7 @@ def intake_input(text: str = TRANSCRIPT) -> IntakeInput:
 
 def test_normalise_ignores_case_punctuation_and_whitespace():
     assert (
-        intake._normalise("We've  set\naside — FIFTY, thousand!")
+        normalise_for_quotes("We've  set\naside — FIFTY, thousand!")
         == "we ve set aside fifty thousand"
     )
 

@@ -2,6 +2,7 @@
 
     router ─ new_proposal ───► intake -> research -> writer ─┬─► save -> render
            ├ change_request ─► revise ───────────────────────┘
+           ├ question ───────► answer (Research in question mode) ─► END
            └ anything else ──► END (the Slack handler replies from the route)
 
 A revision reuses the evidence saved with the version it changes (no new searches).
@@ -20,6 +21,7 @@ from psycopg_pool import AsyncConnectionPool
 from app.agents import intake, research, router, writer
 from app.db import repo
 from app.models import (
+    Answer,
     ClientProfile,
     IntakeInput,
     Proposal,
@@ -56,6 +58,7 @@ class RunState(TypedDict, total=False):
     proposal: Proposal
     changed_section_ids: list[str]
     check_also: list[str]
+    answer: Answer
     version: int
     approved_version: int | None  # an earlier version that stays approved, if any
     docx: bytes
@@ -123,6 +126,12 @@ def build_graph(pool: AsyncConnectionPool) -> Any:
             result
         )
 
+    async def answer_node(state: RunState) -> RunState:
+        question = ResearchInput(session_id=state["session_id"], question=state["route"].request)
+        result = await research.run(question, pool)
+        assert result.answer is not None  # question mode always answers
+        return {"answer": result.answer}
+
     async def save_node(state: RunState) -> RunState:
         route = state["route"]
         version = await repo.save_proposal_version(
@@ -145,16 +154,18 @@ def build_graph(pool: AsyncConnectionPool) -> Any:
     graph.add_node("research", research_node)
     graph.add_node("writer", writer_node)
     graph.add_node("revise", revise_node)
+    graph.add_node("answer", answer_node)
     graph.add_node("save", save_node)
     graph.add_node("render", render_node)
     graph.add_edge(START, "router")
-    graph.add_conditional_edges("router", next_after_router, ["intake", "revise", END])
+    graph.add_conditional_edges("router", next_after_router, ["intake", "revise", "answer", END])
     graph.add_edge("intake", "research")
     graph.add_edge("research", "writer")
     graph.add_edge("writer", "save")
     graph.add_edge("revise", "save")
     graph.add_edge("save", "render")
     graph.add_edge("render", END)
+    graph.add_edge("answer", END)
     return graph.compile()
 
 
@@ -164,6 +175,8 @@ def next_after_router(state: RunState) -> str:
         return "intake"
     if kind == "change_request":
         return "revise"
+    if kind == "question":
+        return "answer"
     return END
 
 

@@ -7,7 +7,7 @@ import pytest
 from app import graph
 from app.agents import intake, research, router, writer
 from app.db import repo
-from app.models import Route, StoredVersion, WriterResult
+from app.models import Answer, Route, StoredVersion, WriterResult
 from app.rag import store
 from tests.proposal_fixtures import make_proposal, research_result
 from tests.test_intake import make_profile
@@ -56,6 +56,9 @@ def fakes(monkeypatch):
         calls.append("save profile")
 
     async def fake_research(research_input, pool):
+        if research_input.question:
+            calls.append(f"research question: {research_input.question}")
+            return evidence.model_copy(update={"answer": Answer(text="Q3", quotes=[])})
         calls.append("research")
         assert research_input.profile is profile
         return evidence
@@ -142,3 +145,12 @@ async def test_change_request_revises_saves_and_renders(fakes):
     assert final["previous"].version == 2 and final["changed_section_ids"] == ["timeline"]
     assert final["approved_version"] == 2
     assert final["docx"].startswith(b"PK")
+
+
+async def test_question_is_answered_by_research_without_a_new_version(fakes):
+    calls, route, _ = fakes
+    route["value"] = Route(kind="question", request="What did the client say about the deadline?")
+    nodes, final = await run_graph("text", "deadline?")
+    assert nodes == ["router", "answer"]
+    assert calls == ["router", "research question: What did the client say about the deadline?"]
+    assert final["answer"].text == "Q3" and "version" not in final

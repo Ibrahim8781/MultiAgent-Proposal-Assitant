@@ -6,11 +6,10 @@ model can invent a quote and still sound confident. Unverifiable quotes are drop
 """
 
 import logging
-import re
 from uuid import UUID
 
 from app import llm
-from app.models import ClientProfile, Fact, IntakeInput
+from app.models import ClientProfile, Fact, IntakeInput, normalise_for_quotes
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +51,7 @@ async def run(intake_input: IntakeInput) -> ClientProfile:
         _format_transcripts(intake_input),
         session_id=intake_input.session_id,
     )
-    corpus = _normalise(" ".join(t.text for t in intake_input.transcripts))
+    corpus = normalise_for_quotes(" ".join(t.text for t in intake_input.transcripts))
     for topic, fact in profile.facts():
         _drop_unverified_quotes(topic, fact, corpus, intake_input.session_id)
     return profile
@@ -67,19 +66,10 @@ def _format_transcripts(intake_input: IntakeInput) -> str:
     return "Extract the client profile from these transcripts.\n\n" + "\n\n".join(blocks)
 
 
-def _normalise(text: str) -> str:
-    """Lowercase, punctuation to spaces, whitespace collapsed: so a quote still matches when the
-    model changes a dash, a comma or a line break."""
-    without_punctuation = re.sub(r"[^\w\s]|_", " ", text.lower())
-    return " ".join(without_punctuation.split())
-
-
 def _drop_unverified_quotes(topic: str, fact: Fact, corpus: str, session_id: UUID | None) -> None:
     verified = []
     for quote in fact.quotes:
-        normalised = _normalise(quote.text)
-        # Padded with spaces so a quote must match whole words ("fifty", not "ift").
-        if normalised and f" {normalised} " in f" {corpus} ":
+        if quote.appears_in(corpus):
             verified.append(quote)
         else:
             logger.warning(

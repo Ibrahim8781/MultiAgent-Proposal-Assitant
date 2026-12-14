@@ -2,6 +2,7 @@
 The contracts between agents.
 """
 
+import re
 from datetime import date
 from typing import Literal, Self
 from uuid import UUID
@@ -86,6 +87,20 @@ class Quote(BaseModel):
     text: str = Field(
         description="The speaker's exact words, copied verbatim. One sentence or less."
     )
+
+    def appears_in(self, normalised_source: str) -> bool:
+        """True if these words are in the source (made with `normalise_for_quotes`). Padded with
+        spaces so a quote must match whole words ("fifty", not "ift"). An LLM can invent a quote
+        and still sound confident, so every agent that quotes the call checks its quotes here."""
+        normalised = normalise_for_quotes(self.text)
+        return bool(normalised) and f" {normalised} " in f" {normalised_source} "
+
+
+def normalise_for_quotes(text: str) -> str:
+    """Lowercase, punctuation to spaces, whitespace collapsed: so a quote still matches when the
+    model changes a dash, a comma or a line break."""
+    without_punctuation = re.sub(r"[^\w\s]|_", " ", text.lower())
+    return " ".join(without_punctuation.split())
 
 
 class Fact(BaseModel):
@@ -252,7 +267,20 @@ class SearchRecord(BaseModel):
 
 class ResearchInput(BaseModel):
     session_id: UUID
-    profile: ClientProfile
+    profile: ClientProfile | None = None  # needed to research a new proposal
+    question: str | None = None  # set: answer this question instead
+
+
+class Answer(BaseModel):
+    """The Research agent's answer to a question (strict schema: every field required)."""
+
+    text: str = Field(
+        description="The answer in 1-4 plain sentences, saying who said what. If the evidence "
+        "does not answer the question, say so."
+    )
+    quotes: list[Quote] = Field(
+        description="Verbatim quotes from <call_excerpt> that support the answer. Empty if none."
+    )
 
 
 class ResearchResult(BaseModel):
@@ -261,6 +289,7 @@ class ResearchResult(BaseModel):
     searches: list[SearchRecord]
     proposal_chunks: list[RetrievedChunk]
     transcript_chunks: list[RetrievedChunk]
+    answer: Answer | None = None  # set when the input was a question
 
     def source_proposals(self) -> list[str]:
         """Past-proposal clients the evidence came from, in order of first appearance."""

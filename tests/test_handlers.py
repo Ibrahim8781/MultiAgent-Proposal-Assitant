@@ -1,11 +1,12 @@
 import pytest
 
 from app.agents.writer import assign_section_ids
-from app.models import NamedFact, Quote, Route, SectionRef, StoredVersion
+from app.models import Answer, NamedFact, Quote, Route, SectionRef, StoredVersion
 from app.slack.handlers import (
     HELP_REPLY,
     NO_TRANSCRIPT_REPLY,
     Reply,
+    answer_message,
     approval_note,
     approval_reply,
     approved_blocks,
@@ -150,7 +151,8 @@ def test_progress_messages_for_intake_and_research_only():
     )
     assert progress_message("render", {"docx": b""}) is None
     assert "Reading the call" in progress_message("router", {"route": Route(kind="new_proposal")})
-    assert progress_message("router", {"route": Route(kind="question")}) is None
+    assert progress_message("router", {"route": Route(kind="question")}) == "Searching the call…"
+    assert progress_message("router", {"route": Route(kind="other")}) is None
 
 
 def test_proposal_filename_is_safe():
@@ -235,4 +237,14 @@ def test_approval_note_only_when_an_earlier_version_is_approved():
     assert approval_note(3, None) == ""
     assert approval_note(3, 2) == (
         "\nv3 is a new draft; v2 stays the approved version until you approve v3."
+    )
+
+
+def test_answer_message_quotes_each_verified_quote_escaped():
+    answer = Answer(
+        text="Marcus wants Q3 <soon>.",
+        quotes=[Quote(speaker="Marcus", text="We need this live by Q3 & no later")],
+    )
+    assert answer_message(answer) == (
+        "Marcus wants Q3 &lt;soon&gt;.\n> “We need this live by Q3 &amp; no later” (Marcus)"
     )
