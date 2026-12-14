@@ -1,0 +1,1 @@
+-- Database schema. Applied on startup (CREATE ... IF NOT EXISTS).

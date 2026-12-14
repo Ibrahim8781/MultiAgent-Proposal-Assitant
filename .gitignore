@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[oc]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets: never commit
+.env
+
+# Generated output
+output/
+*.docx
+
+# Local model cache (fastembed downloads)
+.cache/
+local_cache/
+
+# Claude Code personal settings
+.claude/settings.local.json

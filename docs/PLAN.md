@@ -1,0 +1,62 @@
+# Build plan
+
+Total budget: ~14 hours. **Cut line: hour 10.5.** Anything not working by then goes into the decision doc as "not finished".
+Rule: every milestone ends with a working app, passing tests and a git commit.
+
+**Current milestone: 1**
+
+---
+
+## M0: Setup (≈1h) ✅
+- [x] uv, project layout, dependencies, docker-compose, .env.example
+- [x] CLAUDE.md, README (design), PLAN, DECISIONS, LEARNING, SLACK_SETUP
+- [ ] User: Slack app created, tokens in `.env`, GitHub remote added
+
+## M1: Slack round trip + DB schema (≈1.5h)
+- [ ] `config.py` settings; `main.py` FastAPI with lifespan + `/health`
+- [ ] `schema.sql` (sessions, transcripts, proposal_versions, messages, chunks, processed_events) applied on startup; `CREATE EXTENSION vector`
+- [ ] Socket Mode handler started from the FastAPI lifespan
+- [ ] Handler: ignore bot messages, dedupe event IDs, ack fast; reply to a text message; detect a file upload and download its text
+- **Accept:** upload `client_transcript.txt` in a channel → bot replies "Got Brightline transcript (1,038 words)" and the transcript row exists in the DB.
+
+## M2: Ingestion + retrieval (≈2h)
+- [ ] `chunking.py`: proposals by ALL-CAPS heading → `section_type` map; transcript turn windows (5 turns, overlap 1)
+- [ ] `embeddings.py` (fastembed: query vs passage embedding)
+- [ ] `store.py`: upsert with `uuid5` IDs + content hash; `search(query, source, filters, k)` with industry fallback
+- [ ] `ingest.py`: runs at startup, idempotent; industry from a fixed list
+- [ ] `scripts/eval_retrieval.py`: ~8 labelled queries → hit rate
+- **Accept:** unit tests for chunking; eval script shows the right sections for "retail inventory timeline" etc.; restarting does not duplicate chunks.
+
+## M3: Intake agent (≈1.5h)
+- [ ] `models.ClientProfile` (field value + status + evidence quotes; industry from the fixed list)
+- [ ] `llm.py`: Groq structured output, retry on validation error, Gemini fallback
+- [ ] `intake.py`
+- **Accept:** on the sample transcript, budget and timeline are `conflicting` with both quotes; shipping software is `missing`.
+
+## M4: Research + Writer + DOCX → Slack (≈2.5h): MINIMUM WORKING SYSTEM
+- [ ] `research.py` with tool calling (`search_past_proposals`, `search_transcript`)
+- [ ] `writer.py`: outline + sections (blocks: paragraph/bullets/table); code validates required sections, one retry
+- [ ] `docx_renderer.py`: cover, headings, bullets, tables, "To be confirmed" styling
+- [ ] Save proposal_version v1; upload DOCX via `files_upload_v2`; post open questions + [Approve] button
+- **Accept:** upload transcript → DOCX arrives in Slack in < ~3 min. Measure tokens used per proposal (record in DECISIONS).
+
+## M5: Router, questions, revisions, approval, new uploads (≈2h)
+- [ ] `router.py` (code rules + small LLM classifier); `graph.py` LangGraph wiring
+- [ ] Question flow (answer with quotes)
+- [ ] Revision flow: Writer returns changed sections only; code merges by ID → v(N+1) → DOCX
+- [ ] Approve button; new upload in a session with a draft → summary + [Regenerate]
+- **Accept:** "make the timeline section more detailed" → v2 DOCX; a test proves the other sections are byte-identical.
+
+## M6: Hardening + submission (≈3h)
+- [ ] Edge cases from README §7: per-session lock, file type/size checks, different-company warning, friendly errors
+- [ ] README "Running locally" verified from a fresh clone
+- [ ] `docs/DECISION_DOC.md` (1–2 pages, honest about what is unfinished)
+- [ ] Demo video (3–5 min): upload → proposal → change request → revised DOCX
+- [ ] `/code-review`, `/security-review`; final commit and push
+
+---
+
+## Session log
+_One line per session: date, milestone, what was done, what is next._
+
+- 2026-12-14: M0: project scaffolded, design finalised in README.

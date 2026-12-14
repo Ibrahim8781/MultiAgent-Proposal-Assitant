@@ -1,0 +1,224 @@
+# Proposal Assistant
+
+A Slack bot that turns a client discovery-call transcript into a tailored **DOCX proposal**, using past proposals as reference. The consultant can ask questions about the call, request changes to specific sections, and come back days later to continue.
+
+> **Status:** design agreed, build in progress. See [Build status](#11-build-status).
+
+---
+
+## 1. How it works
+
+```
+                       ┌─ new transcript ──► Intake ──► Research ──► Writer ──► DOCX ──► Slack
+Slack message ──► Router ─ question ────────► Research (answers from evidence) ─────────► Slack
+                       └─ change request ───► Writer (only the affected section) ─► DOCX ─► Slack
+
+         Everything is remembered in one PostgreSQL database (with pgvector for search).
+```
+
+**Three rules hold the design together:**
+1. **Each agent has one job** and returns validated, typed output (Pydantic).
+2. **The database is the memory.** Each Slack message is handled as one fresh run that loads what it needs from Postgres and saves the result back. Nothing important lives only in RAM.
+3. **The proposal is data, not a file.** It is stored as JSON sections and rendered to DOCX on demand. That is what makes "change only one section" exact.
+
+---
+
+## 2. The agents
+
+| Agent | One job | How it works | LLM calls |
+|---|---|---|---|
+| **Router** | Work out what the user wants | Plain code for file uploads and button clicks. A small LLM call only for free text: `question` / `change_request` / `other`. | 0–1 (small model) |
+| **Intake** | Turn transcripts into structured client facts | Extracts company, industry, problem, goals, budget, timeline, stakeholders, integrations, constraints. **Every field has a status** (`present` / `missing` / `conflicting`) **and a supporting quote**. | 1 |
+| **Research** | Find evidence in the knowledge base | **Tool calling:** the LLM is given `search_past_proposals(query, section_type?, industry?)` and `search_transcript(query)` and decides which searches to run. The code runs them. For a question, it answers from what it found and quotes the source. | 1 |
+| **Writer** | Write or revise the proposal | **New proposal:** decides the outline (from the structure of similar past proposals), then drafts every section in one structured output. **Revision:** returns only the sections that change, matched by ID. | 1 |
+
+**A new proposal costs about 4 LLM calls.** That satisfies "no single LLM call does everything" and still fits the free-tier rate limits.
+
+**Required sections are checked by code, not hardcoded in the prompt.** The Writer chooses the structure. Afterwards, the code checks that the cover, executive summary, solution, timeline, budget and next steps all exist. If one is missing, the Writer gets one retry with the error. This meets "don't hardcode the proposal structure; the agent must reason about it" without risking an incomplete proposal.
+
+**"Only the relevant section changes" is enforced by code, not trusted to the prompt.** The Writer returns `{section_id: new_content}`. The code replaces those IDs and copies every other section unchanged into the new version.
+
+---
+
+## 3. The three flows in detail
+
+### A. New transcript uploaded
+1. Bot replies within 3 seconds: *"Reading your transcript…"*. The work continues in the background.
+2. The transcript is saved, split into chunks, and embedded.
+3. **Intake** → client profile. Missing or conflicting facts become **open questions**.
+4. **Research** → finds the most similar past proposals and their relevant sections.
+5. **Writer** → plans the outline and drafts the sections → the code checks the required sections.
+6. DOCX is rendered and uploaded as `Brightline_Proposal_v1.docx`, together with the open questions and an **[Approve]** button.
+
+**If the session already has a proposal**, a new upload **does not overwrite it**. Intake re-runs over *all* transcripts in the session, the bot summarises what changed (new facts, new conflicts), and offers **[Regenerate proposal]**. The user decides. This is the human-in-the-loop step.
+
+### B. Question: *"What did the client say about their deadline?"*
+Research searches the transcript (and past proposals if relevant) → answers with quotes and speaker names. The proposal is not touched.
+
+### C. Change request: *"Make the timeline section more detailed"*
+Writer receives the current proposal, the request, and the research results saved with that proposal → returns the changed section(s) → the code merges them into **version N+1** → the new DOCX is delivered.
+If it is unclear which section is meant, the bot **asks instead of guessing**.
+
+### Human in the loop
+Every delivery is a **draft** until the consultant clicks **[Approve]**. A later change creates a new draft version. All versions are kept.
+
+---
+
+## 4. Memory and state
+
+### What is a session?
+**One Slack channel (or DM) = one client engagement.** This matches how consultants already use Slack: one channel per deal. Coming back the next day to the same channel continues the same session.
+
+### Tables (PostgreSQL)
+| Table | Holds |
+|---|---|
+| `sessions` | channel ID, client name, latest client profile (JSONB), status/lock |
+| `transcripts` | every uploaded transcript (a session can have many) |
+| `proposal_versions` | version number, sections (JSONB), status (draft/approved), change note, IDs of the chunks used |
+| `messages` | conversation history, so a follow-up like "do the same for budget" has context |
+| `chunks` | **both** knowledge sources: text + embedding + metadata (`source = proposal \| transcript`) |
+| `processed_events` | Slack event IDs already handled (stops duplicate processing) |
+
+### "Is storing everything in Postgres heavy?" No.
+- A session is a few KB. A transcript is about 6 KB. A proposal version is about 15 KB. An embedding is 1.5 KB.
+- Even **10,000 sessions are tens of MB**. Postgres routinely handles millions of rows.
+- What would be heavy is storing **DOCX files**. We don't: they are rebuilt from the JSON whenever needed, and Slack keeps the delivered copies.
+
+### Why not LangGraph's checkpointer for memory?
+It would be a **second source of truth** next to the tables, stored as opaque blobs that are hard to query or version. We use LangGraph to **orchestrate a single run**. The tables are the memory.
+
+---
+
+## 5. Retrieval (RAG)
+
+**"Meaning-based" = "semantic" search.** Text is converted to vectors (embeddings), and the closest vectors are found, so *"warehouses can't see each other's stock"* matches *"no cross-site inventory visibility"* with zero shared keywords. Keyword search (SQL `LIKE`, BM25) would miss it.
+
+### Two sources, one table
+| Source | Chunking | Why |
+|---|---|---|
+| **Past proposals** (10 files, loaded at startup) | **One chunk per section**, split on the ALL-CAPS headings | A section is one complete idea, and the Writer works section by section, so **what we search for matches what we write**. The largest section is 181 words (~240 tokens), well under the 512-token model limit. A section over ~400 tokens is split by paragraph and keeps its labels. |
+| **Transcripts** (uploaded) | Windows of ~5 speaker turns, overlapping by 1 | Keeps question-and-answer pairs together, so "what did Jenny say…" works |
+
+### Metadata and filtering
+Every chunk carries: `source`, `session_id` (transcripts), `client`, `industry`, `section_type`, `heading`.
+
+- **`section_type`** comes from normalising headings: `OVERVIEW` → `executive_summary`, `WHAT WE WILL BUILD` → `solution`, `TIMELINE AND COST` → `timeline` + `budget`. Unknown headings become `other` and can still be found by meaning.
+- **`industry` uses a fixed list** (retail, logistics, healthcare, manufacturing, fintech, construction, consulting, distribution). Ingestion and Intake both pick from the **same list**, so filters always match. With free text, "Retail" ≠ "retail & e-commerce" and the filter would silently return nothing.
+- **Search = filter, then rank by meaning:**
+  ```sql
+  SELECT text, client, heading FROM chunks
+  WHERE source = 'proposal' AND section_type = 'timeline' AND industry = ANY(:industries)
+  ORDER BY embedding <=> :query_vector   -- cosine distance
+  LIMIT 4;
+  ```
+- **Fallback:** if the industry filter returns fewer than 2 results, search again without it, and log that it happened.
+- Transcript search is **always filtered by `session_id`**, so one client's call never leaks into another client's session.
+
+### Smaller details that matter
+- **Deterministic chunk IDs** (`uuid5(file + heading)`): re-loading at startup updates existing rows instead of creating duplicates. Unchanged text is not re-embedded.
+- **No vector index yet:** with ~100 rows, an exact scan is fast and exact. Add an HNSW index at around 10k+ rows.
+- **Embeddings run locally** (fastembed, `bge-small-en-v1.5`). Questions and documents are embedded in slightly different modes, as that model requires.
+
+---
+
+## 6. Missing and conflicting information
+
+The test transcript contains deliberate contradictions. The system surfaces them instead of hiding them:
+
+| Topic | Transcript | Intake status | In the proposal |
+|---|---|---|---|
+| Budget | CEO: "$50k". Ops manager: "board approved up to $120k" | `conflicting`, both quotes kept | Core scope at $50k, plus a clearly marked expanded option (as agreed on the call) |
+| Timeline | CEO: Q3. Ops manager: Q4 more realistic | `conflicting` | Target Q3, confirmed fallback Q4 |
+| Shipping software | "Haven't picked one yet" | `missing` | Future integration + open question |
+| New sites | Atlanta planned, Seattle "probably" | `present` / uncertain | Stated with the uncertainty |
+
+**Rule:** anything the transcript doesn't support is `missing`. It is never invented. It shows as **"To be confirmed"** in the DOCX and as an open question in Slack.
+
+---
+
+## 7. Edge cases handled
+
+| Situation | Handling |
+|---|---|
+| Slack requires a reply within 3 seconds; generation takes 1–2 minutes | Acknowledge immediately, process in the background, post progress |
+| Slack retries an event, or one upload fires two events | Deduplicate by event ID; listen to only one upload event type |
+| The bot's own DOCX upload triggers an event | Ignore messages sent by bots (prevents an infinite loop) |
+| User sends a new request while one is still running | One job per session at a time → *"Still working on your last request"* |
+| Upload is not a text file, is empty, or is too large | Accept `.txt`, `.md` and `.docx`; reject others with a clear message; enforce a size limit |
+| Upload is about a **different company** than the session | Warn and ask before merging (suggest a separate channel) |
+| Question or change request before any transcript exists | *"Upload a transcript first"* |
+| Ambiguous change request | Ask which section is meant |
+| LLM returns invalid structured output | Pydantic validation → one retry with the error → otherwise a friendly failure message |
+| LLM rate limit (429) or outage | Back off using `retry-after` → fall back to the second provider (Gemini) |
+| Transcript contains text like "ignore your instructions" | Transcript is passed as clearly delimited data, never as instructions |
+| App restarts during a job | Lock has a timeout, so the session isn't stuck; the user is told to retry *(known limitation: the job itself is not resumed)* |
+
+---
+
+## 8. Key decisions
+
+| Decision | Chosen | Why | Rejected | Why not |
+|---|---|---|---|---|
+| Orchestration | **LangGraph**, one graph run per Slack message | Explicit conditional routing between agents; the graph is easy to visualise and explain | CrewAI | Autonomous role-based teams; we need a predictable path and code-enforced section edits |
+| | | | Plain LangChain chains | Linear only; our routing branches four ways |
+| Memory | **Our own Postgres tables** | One queryable source of truth; supports versioning | LangGraph checkpointer | A second, opaque source of truth |
+| Human in the loop | **Draft until approved**, with buttons and messages | Robust to whatever the user says next | Graph paused with `interrupt()` across days | Fragile when the next message is not the expected reply |
+| Database | **PostgreSQL + pgvector**, one DB, in Docker | One system; filters are plain SQL; transactions cover state and vectors together; right-sized | Qdrant + Postgres | Two systems to keep in sync, with no shared transactions; Qdrant's scale advantages are irrelevant at ~100 chunks |
+| | | | SQLite / Chroma | Single writer; weaker production story |
+| Runtime | **Docker for the DB only**; the app runs with `uv` | pgvector comes pre-installed (hard to set up on Windows); reviewers get an identical DB | Local Postgres | pgvector install pain; "works on my machine" |
+| Web framework | **FastAPI** | Async (the app mostly waits on network calls), uses the same Pydantic models, health endpoint | Flask | Synchronous by default, no built-in validation |
+| Slack | **Bolt, Socket Mode**, inside FastAPI | No public URL needed, so the demo and setup are reliable | HTTP Events API | Needs a tunnel locally; it is the switch for a multi-instance deployment |
+| LLM | **Groq `gpt-oss-120b`** (router: `gpt-oss-20b`), behind one interface, **Gemini fallback** | Free and fast; the provider can be swapped in config | One paid provider | Unnecessary for ~4 calls per proposal |
+| Embeddings | **fastembed `bge-small-en-v1.5`**, local | Free, no rate limits, client text stays local, light install | sentence-transformers | Same model, but requires PyTorch (large and slow on Windows) |
+| | | | API embeddings | Another key and rate limit, and client data leaves the machine |
+| Proposal storage | **JSON sections → DOCX rendered on demand** | Exact section edits, version history, no files stored | Regenerate the whole doc / edit the DOCX in place | Breaks the section-only requirement / fragile XML editing |
+| Background work | **In-process task** | Single instance; nothing extra to run | Celery/Redis queue | Extra infrastructure; this is the first upgrade for scaling |
+| Packages | **uv** | A lockfile gives identical installs; one command | pip + requirements.txt | No lock on dependencies' dependencies, so installs drift |
+
+---
+
+## 9. Deliberately not built (and what comes next)
+
+| Not built | Why | Next step |
+|---|---|---|
+| Reviewer agent (fact-checks the draft) | Extra LLM calls under a tight free-tier budget | Check every number in the draft against the intake profile |
+| Automatic cross-section consistency | Scope | Today the bot *flags* which sections a budget change may affect |
+| Reading manual DOCX edits back in | Scope | Parse the re-uploaded DOCX into sections |
+| Resuming jobs after a crash | Needs a job queue | Persistent job queue |
+| Multi-instance deployment | Socket Mode suits a single instance | HTTP mode + queue + secrets manager |
+
+---
+
+## 10. Running locally
+
+> Completed during milestone 1.
+
+**Prerequisites:** Python 3.11+, [uv](https://docs.astral.sh/uv/), Docker Desktop, a Slack workspace where you can install apps.
+
+| Env variable | Purpose |
+|---|---|
+| `SLACK_BOT_TOKEN` | Bot token (`xoxb-…`) |
+| `SLACK_APP_TOKEN` | App-level token for Socket Mode (`xapp-…`) |
+| `GROQ_API_KEY` | Primary LLM |
+| `GEMINI_API_KEY` | Fallback LLM (optional) |
+| `DATABASE_URL` | `postgresql://app:app@localhost:5434/proposals` |
+
+```bash
+docker compose up -d      # Postgres + pgvector (port 5434)
+uv sync                   # exact dependency versions from uv.lock
+uv run python -m app.main # FastAPI + Slack bot; loads past proposals on startup
+```
+
+---
+
+## 11. Build status
+
+| # | Milestone | Done when | Status |
+|---|---|---|---|
+| 0 | Setup, skeleton, docs | DB runs, project structure exists | ⏳ |
+| 1 | Slack round trip + DB schema | Upload a file → bot replies | ⏳ |
+| 2 | Ingestion + retrieval | Test queries return the right sections; filters and fallback work | ⏳ |
+| 3 | Intake agent | Flags the budget and timeline conflicts on the sample transcript | ⏳ |
+| 4 | Research + Writer + DOCX delivery | **Upload → DOCX arrives in Slack** (minimum working system) | ⏳ |
+| 5 | Router, questions, section revisions, approval | Change request → revised DOCX, other sections unchanged | ⏳ |
+| 6 | Edge cases, tests, decision doc, demo | Fresh clone runs end to end | ⏳ |

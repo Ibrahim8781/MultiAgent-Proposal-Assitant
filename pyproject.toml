@@ -1,0 +1,43 @@
+[project]
+name = "proposal-assistant"
+version = "0.1.0"
+description = "Slack multi-agent assistant that turns discovery-call transcripts into DOCX proposals"
+authors = [
+    { name = "Ibrahim8781", email = "i228781@nu.edu.pk" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "aiohttp>=3.14.5",
+    "fastapi>=0.168.0",
+    "fastembed>=0.9.1",
+    "langchain-google-genai>=4.6.0",
+    "langchain-groq>=1.2.1",
+    "langgraph>=1.3.3",
+    "pgvector>=0.5.1",
+    "psycopg[binary,pool]>=3.3.10",
+    "pydantic-settings>=2.16.4",
+    "python-docx>=1.2.0",
+    "slack-bolt>=1.31.1",
+    "uvicorn[standard]>=0.56.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.7",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
