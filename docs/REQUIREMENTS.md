@@ -17,7 +17,7 @@ Status: ⏳ not started · 🔨 in progress · ✅ done and verified · ⚠️ p
 ## Functional requirements
 | ID | Requirement (from the brief) | Milestone / module | Proof | Status |
 |---|---|---|---|---|
-| R1 | Accept a transcript upload in Slack | M1 `slack/handlers.py` | Upload → bot confirms | ⏳ |
+| R1 | Accept a transcript upload in Slack | M1 `slack/handlers.py` | Upload → bot confirms | ✅ 2026-12-14: bot replied "Got the Brightline Retail Group transcript (1,038 words)"; row in `transcripts` |
 | R2 | Extract company, industry, problem, goals, budget, timeline, stakeholders | M3 `agents/intake.py` | Test on sample transcript | ⏳ |
 | R3 | Flag missing/ambiguous info, **do not guess** | M3 intake + M4 writer ("To be confirmed") | Budget & timeline = `conflicting`; shipping = `missing` | ⏳ |
 | R4 | Retrieve the most relevant past-proposal sections by industry and problem | M2 `rag/store.py`, M4 `agents/research.py` | Eval script hit rate | ⏳ |
@@ -29,7 +29,7 @@ Status: ⏳ not started · 🔨 in progress · ✅ done and verified · ⚠️ p
 | R10 | Answer questions ("what did the client say about their deadline?") | M5 research (question mode) | Answer quotes the transcript | ⏳ |
 | R11 | Change requests update **only** the relevant section | M5 writer (revise) + merge by ID | Test: other sections unchanged | ⏳ |
 | R12 | Revised DOCX delivered back to Slack | M5 | v2 file in Slack | ⏳ |
-| R13 | Remembers transcript and draft the next day | M1 schema + M5 | Restart app → question still answered | ⏳ |
+| R13 | Remembers transcript and draft the next day | M1 schema + M5 | Restart app → question still answered | 🔨 transcripts persist in Postgres; question flow is M5 |
 | R14 | New uploads added to the existing session | M5 | Second upload → merged profile + [Regenerate] | ⏳ |
 
 ## Agents
@@ -43,10 +43,10 @@ Status: ⏳ not started · 🔨 in progress · ✅ done and verified · ⚠️ p
 |---|---|---|---|
 | T1 | Python 3.11+ | 3.12, `requires-python >=3.11` | ✅ |
 | T2 | An LLM API | Groq (+ Gemini fallback) | ⏳ |
-| T3 | Slack SDK **bot** (not just a webhook) | Bolt, Socket Mode | ⏳ |
+| T3 | Slack SDK **bot** (not just a webhook) | Bolt, Socket Mode | ✅ live in M1 |
 | T4 | Vector DB, justified | pgvector (README §8) | ✅ chosen |
-| T5 | PostgreSQL or SQLite, justified | PostgreSQL (README §8) | ✅ chosen |
-| T6 | FastAPI or Flask | FastAPI | ⏳ |
+| T5 | PostgreSQL or SQLite, justified | PostgreSQL (README §8) | ✅ schema applied on startup (M1) |
+| T6 | FastAPI or Flask | FastAPI | ✅ lifespan + `/health` (M1) |
 | T7 | python-docx | `render/docx_renderer.py` | ⏳ |
 
 ## Concepts
@@ -57,7 +57,7 @@ Status: ⏳ not started · 🔨 in progress · ✅ done and verified · ⚠️ p
 | C3 | Vector search **with metadata filtering** | `store.search(filters…)` + fallback | ⏳ |
 | C4 | Tool calling | Research agent tools | ⏳ |
 | C5 | Human in the loop (approve / request changes) | Draft → [Approve]; change requests | ⏳ |
-| C6 | State persistence across sessions | Postgres tables | ⏳ |
+| C6 | State persistence across sessions | Postgres tables | 🔨 all 6 tables exist; sessions + transcripts in use |
 | C7 | DOCX generation + Slack file delivery | M4 | ⏳ |
 
 ## Not permitted (must stay true)
@@ -70,10 +70,10 @@ Status: ⏳ not started · 🔨 in progress · ✅ done and verified · ⚠️ p
 ## Edge cases (README §7)
 | ID | Case | Milestone | Status |
 |---|---|---|---|
-| E1 | Ack within 3s, work in background | M1 | ⏳ |
-| E2 | Duplicate / retried Slack events | M1 | ⏳ |
-| E3 | Ignore the bot's own messages | M1 | ⏳ |
-| E4 | Wrong file type / empty / too large | M1 (basic), M6 | ⏳ |
+| E1 | Ack within 3s, work in background | M1 | ✅ Bolt acks before the listener runs; replies arrived ~1 s after each upload |
+| E2 | Duplicate / retried Slack events | M1 | ✅ `claim_event` (DB test); 5 live uploads = 5 events, each handled once. Duplicate *content* is a known gap (README §9) |
+| E3 | Ignore the bot's own messages | M1 | ✅ unit test; live: the bot's 5 replies triggered nothing |
+| E4 | Wrong file type / empty / too large | M1 (basic), M6 | ⚠️ type/empty/size/corrupt-docx checks + tests; too-short and other gaps in README §9 |
 | E5 | Invalid LLM output → validate, retry once, fail gracefully | M3 | ⏳ |
 | E6 | Rate limit / outage → backoff, Gemini fallback | M3 | ⏳ |
 | E7 | Question or change request before any transcript | M5 | ⏳ |

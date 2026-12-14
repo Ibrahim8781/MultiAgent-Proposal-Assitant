@@ -1,3 +1,80 @@
 """All SQL for sessions, transcripts, proposal versions, messages, processed events. Agents never
 write SQL directly.
 """
+
+import logging
+from pathlib import Path
+from uuid import UUID
+
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+logger = logging.getLogger(__name__)
+
+SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+
+
+async def apply_schema(database_url: str) -> None:
+    """Create the extension and tables if they do not exist. Uses its own connection so the
+    pool's connections are only opened once the schema (and the vector type) exists."""
+    async with await AsyncConnection.connect(database_url, autocommit=True) as conn:
+        await conn.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
+    logger.info("Database schema applied")
+
+
+async def open_pool(database_url: str) -> AsyncConnectionPool:
+    pool = AsyncConnectionPool(database_url, min_size=1, max_size=5, open=False)
+    await pool.open(wait=True)
+    return pool
+
+
+async def check_database(pool: AsyncConnectionPool) -> bool:
+    async with pool.connection() as conn:
+        cursor = await conn.execute("SELECT 1")
+        return (await cursor.fetchone()) == (1,)
+
+
+async def claim_event(pool: AsyncConnectionPool, event_id: str) -> bool:
+    """Record a Slack event ID. True if this is the first time we see it, False for a duplicate.
+    One statement, so two concurrent deliveries of the same event cannot both win."""
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "INSERT INTO processed_events (event_id) VALUES (%s) "
+            "ON CONFLICT (event_id) DO NOTHING RETURNING event_id",
+            (event_id,),
+        )
+        return await cursor.fetchone() is not None
+
+
+async def get_or_create_session(pool: AsyncConnectionPool, slack_channel_id: str) -> UUID:
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "INSERT INTO sessions (slack_channel_id) VALUES (%s) "
+            "ON CONFLICT (slack_channel_id) DO UPDATE SET updated_at = now() RETURNING id",
+            (slack_channel_id,),
+        )
+        row = await cursor.fetchone()
+        assert row is not None  # RETURNING always yields a row for an upsert
+        return row[0]
+
+
+async def save_transcript(
+    pool: AsyncConnectionPool,
+    session_id: UUID,
+    slack_file_id: str,
+    filename: str,
+    text: str,
+    word_count: int,
+) -> UUID:
+    """Store a transcript. Saving the same Slack file twice in a session keeps one row."""
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "INSERT INTO transcripts (session_id, slack_file_id, filename, text, word_count) "
+            "VALUES (%s, %s, %s, %s, %s) "
+            "ON CONFLICT (session_id, slack_file_id) DO UPDATE SET text = EXCLUDED.text, "
+            "word_count = EXCLUDED.word_count RETURNING id",
+            (session_id, slack_file_id, filename, text, word_count),
+        )
+        row = await cursor.fetchone()
+        assert row is not None
+        return row[0]

@@ -187,11 +187,32 @@ The test transcript contains deliberate contradictions. The system surfaces them
 | Resuming jobs after a crash | Needs a job queue | Persistent job queue |
 | Multi-instance deployment | Socket Mode suits a single instance | HTTP mode + queue + secrets manager |
 
+### Known gaps in upload handling (found by testing milestone 1)
+Found by uploading real and deliberately bad files. Each one is understood and has a planned fix; none is built yet. Ordered by risk.
+
+| Gap | What happens today | Why it matters | Next step |
+|---|---|---|---|
+| **Transcript text echoed into Slack unescaped** | The upload reply repeats the `Company:` line and the filename as written | A transcript with `Company: <!channel>` makes the bot ping the whole channel. Transcripts are untrusted data | Escape `&`, `<`, `>` in every piece of user-supplied text the bot posts (Slack's own rule). Do in M6 |
+| **Same transcript uploaded twice is stored twice** | Repeats are detected by Slack file ID, and every upload gets a new ID | Intake would read the same call twice: wasted tokens, facts counted double | Store a SHA-256 fingerprint of the text, unique per session; reply "I already have this transcript" |
+| **Far-too-short files accepted** | A file containing only `a` was saved as a 1-word transcript | Intake would run on nothing and report every field as `missing` | Minimum length (about 50 words, in config); reply "too short to be a call transcript" |
+| **Text that isn't a conversation is accepted** | Any `.txt`/`.md`/`.docx` with words passes | A recipe or contract would go through the whole pipeline | Check for speaker turns (`Name: …` lines); otherwise ask the user to confirm |
+| **NUL characters crash the save** | Postgres text columns reject the `\x00` character; the user gets the generic "something went wrong" | A badly exported file fails with no useful explanation | Strip `\x00` before saving |
+| **Non-UTF-8 text files are rejected** | Files saved in the old Windows encoding (cp1252) get "re-save it as UTF-8" | Common when exporting from Word or older tools; avoidable friction | Fall back to cp1252 decoding and log that it happened |
+| **Word tables are ignored** | `.docx` reading takes paragraphs only | Zoom/Teams exports often put speaker turns in a table, which would come through as empty or partial | Read table cells in document order as well |
+| **Mixed line endings stored as-is** | Windows `\r\n` endings are kept in the stored text | Later code that splits on `\n` (chunking) would see stray `\r` characters | Normalise to `\n` when saving (needed before M2 chunking) |
+| **Bot replies to every message in the channel** | Any human text gets the "upload a transcript" hint | Noisy in a busy channel | Reply only to mentions, DMs and threads the bot started (M5 router) |
+| **Event-ID table grows forever** | Every handled Slack event ID is kept | Slow, unbounded growth | Delete IDs older than 7 days on startup (Slack stops retrying after minutes) |
+| **`/health` ignores Slack** | Reports `ok` when the database answers, even if the Slack connection dropped | Monitoring would miss a bot that is silently offline | Include the Socket Mode connection state |
+| **No way to delete a client's data** | Transcripts stay in the database after the file is deleted in Slack | Client calls are confidential; deletion requests can't be honoured without SQL | A "forget this channel" command that deletes the session (cascades to everything) |
+| **Anyone in the workspace can use the bot** | No check on who uploads | Any member who invites the bot can spend the LLM budget | An allow-list of users or channels in config |
+| **Schema changes need a manual `ALTER`** | Startup only creates missing tables | Adding a column to an existing database needs hand-written SQL | A small versioned migrations folder applied in order at startup |
+
 ---
 
 ## 10. Running locally
 
-> Completed during milestone 1.
+> Start the app with `python -m app.main`, not the `uvicorn` command: on Windows, uvicorn's default
+> event loop does not work with the async Postgres driver, so `app/main.py` picks a compatible one.
 
 **Prerequisites:** Python 3.11+, [uv](https://docs.astral.sh/uv/), Docker Desktop, a Slack workspace where you can install apps.
 
@@ -206,7 +227,8 @@ The test transcript contains deliberate contradictions. The system surfaces them
 ```bash
 docker compose up -d      # Postgres + pgvector (port 5434)
 uv sync                   # exact dependency versions from uv.lock
-uv run python -m app.main # FastAPI + Slack bot; loads past proposals on startup
+uv run python -m app.main # FastAPI + Slack bot; loads past proposals on startup (from M2)
+curl http://127.0.0.1:8000/health   # {"status":"ok","database":true}
 ```
 
 ---
@@ -215,8 +237,8 @@ uv run python -m app.main # FastAPI + Slack bot; loads past proposals on startup
 
 | # | Milestone | Done when | Status |
 |---|---|---|---|
-| 0 | Setup, skeleton, docs | DB runs, project structure exists | ⏳ |
-| 1 | Slack round trip + DB schema | Upload a file → bot replies | ⏳ |
+| 0 | Setup, skeleton, docs | DB runs, project structure exists | ✅ |
+| 1 | Slack round trip + DB schema | Upload a file → bot replies | ✅ |
 | 2 | Ingestion + retrieval | Test queries return the right sections; filters and fallback work | ⏳ |
 | 3 | Intake agent | Flags the budget and timeline conflicts on the sample transcript | ⏳ |
 | 4 | Research + Writer + DOCX delivery | **Upload → DOCX arrives in Slack** (minimum working system) | ⏳ |

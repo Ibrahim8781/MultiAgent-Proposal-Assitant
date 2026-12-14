@@ -3,23 +3,24 @@
 Total budget: ~14 hours. **Cut line: hour 10.5.** Anything not working by then goes into the decision doc as "not finished".
 Rule: every milestone ends with a working app, passing tests and a git commit.
 
-**Current milestone: 1**
+**Current milestone: 2**
 
 ---
 
 ## M0: Setup (≈1h) ✅
 - [x] uv, project layout, dependencies, docker-compose, .env.example
 - [x] CLAUDE.md, README (design), PLAN, DECISIONS, LEARNING, SLACK_SETUP
-- [ ] User: Slack app created, tokens in `.env`, GitHub remote added
+- [x] User: Slack app created, tokens in `.env`, GitHub remote added
 
-## M1: Slack round trip + DB schema (≈1.5h)
-- [ ] `config.py` settings; `main.py` FastAPI with lifespan + `/health`
-- [ ] `schema.sql` (sessions, transcripts, proposal_versions, messages, chunks, processed_events) applied on startup; `CREATE EXTENSION vector`
-- [ ] Socket Mode handler started from the FastAPI lifespan
-- [ ] Handler: ignore bot messages, dedupe event IDs, ack fast; reply to a text message; detect a file upload and download its text
+## M1: Slack round trip + DB schema (≈1.5h) ✅
+- [x] `config.py` settings; `main.py` FastAPI with lifespan + `/health`
+- [x] `schema.sql` (sessions, transcripts, proposal_versions, messages, chunks, processed_events) applied on startup; `CREATE EXTENSION vector`
+- [x] Socket Mode handler started from the FastAPI lifespan
+- [x] Handler: ignore bot messages, dedupe event IDs, ack fast; reply to a text message; detect a file upload and download its text
 - **Accept:** upload `client_transcript.txt` in a channel → bot replies "Got Brightline transcript (1,038 words)" and the transcript row exists in the DB.
 
 ## M2: Ingestion + retrieval (≈2h)
+- [ ] Normalise `\r\n` → `\n` before chunking (Windows uploads keep `\r`; README §9 known gaps)
 - [ ] `chunking.py`: proposals by ALL-CAPS heading → `section_type` map; transcript turn windows (5 turns, overlap 1)
 - [ ] `embeddings.py` (fastembed: query vs passage embedding)
 - [ ] `store.py`: upsert with `uuid5` IDs + content hash; `search(query, source, filters, k)` with industry fallback
@@ -60,3 +61,4 @@ Rule: every milestone ends with a working app, passing tests and a git commit.
 _One line per session: date, milestone, what was done, what is next._
 
 - 2026-12-14: M0: project scaffolded, design finalised in README.
+- 2026-12-14: M1: Slack round trip + schema done. Live check passed ("Got the Brightline Retail Group transcript (1,038 words)" + DB row). User testing found duplicate-content and too-short uploads; these and 12 more gaps are listed in README §9 (not built). Next: M2 ingestion + retrieval.

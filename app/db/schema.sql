@@ -1,1 +1,70 @@
--- Database schema. Applied on startup (CREATE ... IF NOT EXISTS).
+-- Database schema. Applied on startup (CREATE ... IF NOT EXISTS), so it is safe to run every time.
+-- Column changes to an existing table need a manual ALTER (no migration tool; see DECISIONS.md).
+
+CREATE EXTENSION IF NOT EXISTS vector;
+
+-- One Slack channel (or DM) = one client engagement.
+CREATE TABLE IF NOT EXISTS sessions (
+    id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    slack_channel_id text NOT NULL UNIQUE,
+    client_name      text,
+    client_profile   jsonb,
+    locked_at        timestamptz,          -- per-session job lock; stale after a timeout
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    updated_at       timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS transcripts (
+    id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id    uuid NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    slack_file_id text NOT NULL,
+    filename      text NOT NULL,
+    text          text NOT NULL,
+    word_count    integer NOT NULL,
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (session_id, slack_file_id)
+);
+
+CREATE TABLE IF NOT EXISTS proposal_versions (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id  uuid NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    version     integer NOT NULL,
+    sections    jsonb NOT NULL,
+    status      text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'approved')),
+    change_note text,
+    chunk_ids   uuid[] NOT NULL DEFAULT '{}',  -- research evidence the version was written from
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (session_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id         bigserial PRIMARY KEY,
+    session_id uuid NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    role       text NOT NULL CHECK (role IN ('user', 'assistant')),
+    text       text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Both knowledge sources live here. id is uuid5(source key) so re-ingesting updates, never duplicates.
+CREATE TABLE IF NOT EXISTS chunks (
+    id           uuid PRIMARY KEY,
+    source       text NOT NULL CHECK (source IN ('proposal', 'transcript')),
+    session_id   uuid REFERENCES sessions(id) ON DELETE CASCADE,  -- set for transcript chunks only
+    client       text,
+    industry     text,
+    section_type text,
+    heading      text,
+    text         text NOT NULL,
+    content_hash text NOT NULL,
+    embedding    vector(384) NOT NULL,                             -- bge-small-en-v1.5
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    CHECK (source = 'proposal' OR session_id IS NOT NULL)
+);
+
+CREATE INDEX IF NOT EXISTS chunks_session_idx ON chunks (session_id) WHERE session_id IS NOT NULL;
+
+-- Slack event IDs already handled (Slack retries; one upload can fire more than one event).
+CREATE TABLE IF NOT EXISTS processed_events (
+    event_id    text PRIMARY KEY,
+    received_at timestamptz NOT NULL DEFAULT now()
+);

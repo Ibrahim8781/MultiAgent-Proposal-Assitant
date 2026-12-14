@@ -40,4 +40,10 @@ select = ["E", "F", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+markers = [
+    "db: uses the dev database from docker compose (skipped if it is not running)",
+    "llm: calls a real LLM (spends the rate limit); deselected by default",
+]
+addopts = "-m 'not llm'"
