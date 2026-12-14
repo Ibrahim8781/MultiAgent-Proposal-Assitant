@@ -8,6 +8,7 @@ A Slack bot that turns a discovery-call transcript into a tailored DOCX proposal
 Slack (Socket Mode) ─► handler: is it for me? duplicate event? ─► one LangGraph run per message
    Router ─┬─ new transcript ─► Intake ─► Research ─► Writer ─► save vN ─► DOCX ─► Slack
            ├─ follow-up call  ─► Intake ─► "what changed" + [Regenerate]
+           │                        └─► another client's call? not added; "use a new channel"
            ├─ question        ─► Research (question mode) ─► answer with checked quotes
            └─ change request  ─► Writer (named sections only) ─► merge by ID ─► vN+1 ─► DOCX
 PostgreSQL + pgvector: sessions, transcripts, client profile, proposal versions, messages, chunks
@@ -34,6 +35,8 @@ Three rules hold it together:
 | **Local embeddings (fastembed bge-small)** | Free, no rate limit, client text stays on the machine | Slightly weaker retrieval than large API models |
 | **Socket Mode, single process, work in an in-process task; one request at a time per channel** | No public URL, so setup and the demo are reliable; an in-process lock stops two revisions starting from the same version | Horizontal scaling; a crash loses the request in flight |
 
+**Security, in one line:** transcripts are fenced as data in every prompt; outside text posted to Slack is escaped (a transcript can't `@channel`); the bot token goes only to `files.slack.com`; a Word file that would unpack past 20 MB is refused; the database listens on this computer only.
+
 **A failed request leaves nothing half-done:** a version saved before rendering or delivery failed is removed, and so is a transcript from a failed upload, so "try again" always works. Two lessons from live testing changed the design. **Search scores from different queries don't compare:** an off-topic search scored 0.73 and beat the right answer at 0.59, so question evidence is kept in the order found. **A safety check can trap the user:** after a failed upload, the duplicate check refused the re-upload, so a failed upload is now not kept.
 
 ## 3. What's unfinished, and why
@@ -43,7 +46,7 @@ Three rules hold it together:
 | **Reviewer agent** (fact-check the draft) | Extra calls against a ~200K tokens/day free budget | The Writer sometimes copies a past client's price without a "To be confirmed" mark. Code logs each one; it does not block |
 | **Quote speaker check** | Found in the last demo | A quote's words are verified, not who said them. Live, Marcus's words were credited to Jenny once |
 | **Renamed items in "what changed"** | Found in the last demo | "Shipping software" (missing) renamed "ShipStation" shows as *new* instead of *missing → present* |
-| **Different-company warning** | Planned for M6, after the core flows | Use one channel per client: a different company's call in the same channel is read together with the first |
+| **Different companies in the very first upload** | The warning compares each call with the channel's saved client; before the first proposal there is none | Two clients' calls uploaded together at the start are read as one client |
 | **Upload checks:** minimum length, "is this a conversation?", NUL characters, old Windows encodings, Word tables | Found by testing; each documented with a fix in the README | Bad files get a generic error or go through |
 | **Crash recovery, several instances, deleting a client's data** | Need a job queue, HTTP mode and a deletion command; out of scope for a single-instance demo | A crash mid-request needs the user to ask again; deletion is manual SQL |
 
@@ -51,6 +54,6 @@ Three rules hold it together:
 
 1. **Reviewer agent**: check every number and name in the draft against the client facts, and add "To be confirmed" in code instead of logging.
 2. **Trust fixes from the demo**: check the speaker of each quote; match renamed items in "what changed".
-3. **The different-company warning**, and a per-channel lock in the database (today it is in-process, which is right for one process but not for several).
+3. **A per-channel lock in the database** (today it is in-process, which is right for one process but not for several), and the different-company check for calls uploaded together at the start.
 4. **Production shape**: Slack HTTP mode behind a load balancer, a Postgres-backed job queue (so a crash resumes), secrets from a manager, `/health` that also checks Slack.
 5. **Quality measurement**: a small set of transcripts with expected facts, run on every prompt change, so prompt edits are judged by numbers (in this build, a prompt edit that made quotes shorter broke quote checking, and only a live run caught it).

@@ -2,7 +2,7 @@
 
 A Slack bot that turns a client discovery-call transcript into a tailored **DOCX proposal**, using past proposals as reference. The consultant can ask questions about the call, request changes to specific sections, and come back days later to continue.
 
-> **Status:** milestones 1–5 built and tested live in Slack; milestone 6 (hardening and submission) in progress. See [Build status](#11-build-status). Design summary and trade-offs: [docs/DECISION_DOC.md](docs/DECISION_DOC.md).
+> **Status:** milestones 1–6 built; 1–5 tested live in Slack, M6 hardening by tests and real-model checks. Still to do: the demo video. See [Build status](#11-build-status). Design summary and trade-offs: [docs/DECISION_DOC.md](docs/DECISION_DOC.md).
 
 ---
 
@@ -154,14 +154,15 @@ The test transcript contains deliberate contradictions. The system surfaces them
 | Slack retries an event, or one upload fires two events | Deduplicate by event ID; listen to only one upload event type |
 | The bot's own DOCX upload triggers an event | Ignore messages sent by bots (prevents an infinite loop) |
 | User sends a new request while one is still running | One request per channel at a time; the new one waits → *"I'm still working on the previous request in this channel; I'll start yours right after."* |
-| Upload is not a text file, is empty, or is too large | Accept `.txt`, `.md` and `.docx`; reject others with a clear message; enforce a size limit |
-| Upload is about a **different company** than the session | Warn and ask before merging (suggest a separate channel) |
+| Upload is not a text file, is empty, or is too large | Accept `.txt`, `.md` and `.docx`; reject others with a clear message; enforce a size limit. A Word file that would unpack to more than 20 MB (a "zip bomb") is refused before it is opened |
+| A file link that isn't Slack's own | The bot token is sent only to `https://files.slack.com`; any other link is refused |
+| Upload is about a **different company** than the session | Intake names the company of each call (from the header or the conversation). If it isn't this channel's client, nothing is saved and the upload is removed → *"This looks like a call with X, but this channel is for Y. Please use a new channel for a new client."* |
 | Question or change request before any transcript exists | *"Upload a transcript first"* |
 | Ambiguous change request | Ask which section is meant |
 | LLM returns invalid structured output | Pydantic validation → one retry with the error → otherwise a friendly failure message |
 | LLM rate limit (429) or outage | Back off using `retry-after` → fall back to the second provider (Gemini) |
 | Transcript contains text like "ignore your instructions" | Transcript is passed as clearly delimited data, never as instructions |
-| App restarts during a job | Lock has a timeout, so the session isn't stuck; the user is told to retry *(known limitation: the job itself is not resumed)* |
+| App restarts during a job | The per-channel lock lives in memory, so a restart frees it and nothing is stuck; the user asks again *(known limitation: the job itself is not resumed)* |
 
 ---
 
@@ -269,4 +270,4 @@ Checked from a fresh clone on an empty database (Windows 10): about 15 minutes, 
 | 3 | Intake agent | Flags the budget and timeline conflicts on the sample transcript | ✅ |
 | 4 | Research + Writer + DOCX delivery | **Upload → DOCX arrives in Slack** (minimum working system) | ✅ |
 | 5 | Router, questions, section revisions, approval | Change request → revised DOCX, other sections unchanged | ✅ |
-| 6 | Edge cases, tests, decision doc, demo | Fresh clone runs end to end | ⏳ |
+| 6 | Edge cases, tests, decision doc, demo | Fresh clone runs end to end | ✅ (demo video still to record) |

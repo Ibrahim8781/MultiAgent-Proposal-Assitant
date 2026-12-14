@@ -3,7 +3,7 @@
 Total budget: ~14 hours. **Cut line: hour 10.5.** Anything not working by then goes into the decision doc as "not finished".
 Rule: every milestone ends with a working app, passing tests and a git commit.
 
-**Current milestone: 6**
+**Current milestone: 6 (built; demo video left)**
 
 ---
 
@@ -56,15 +56,15 @@ Rule: every milestone ends with a working app, passing tests and a git commit.
 
 ## M6: Hardening + submission (≈3h)
 - [x] **First step (user decision, M5):** move all reply text and Block Kit builders from `slack/handlers.py` (~580 lines) into `app/slack/messages.py`, and escape `&`, `<`, `>` there, so every outgoing text is built and escaped in one place (security, README §9). Update CLAUDE.md's layout list
-- [ ] **Quote speaker check (found in the M5 demo):** a quote's words are verified but not who said them; live, Marcus's "Q4 is where we'd actually land" was credited to Jenny. Check the quote sits in a turn that starts with that speaker's name (Intake and question answers)
-- [ ] **Renamed items in "what changed" (found in the M5 demo):** `changes_since` matches integrations/constraints by name, so "Shipping software" (missing) re-named "ShipStation" (present) shows as "New" instead of "missing → present"
+- [ ] ~~**Quote speaker check (found in the M5 demo):** a quote's words are verified but not who said them; live, Marcus's "Q4 is where we'd actually land" was credited to Jenny. Check the quote sits in a turn that starts with that speaker's name (Intake and question answers)~~ skipped (user's choice): future work in DECISION_DOC §3
+- [ ] ~~**Renamed items in "what changed" (found in the M5 demo):** `changes_since` matches integrations/constraints by name, so "Shipping software" (missing) re-named "ShipStation" (present) shows as "New" instead of "missing → present"~~ skipped (user's choice): future work in DECISION_DOC §3
 - [x] Code review + security review (M6 step 4): 6 review findings and 1 security finding fixed (see DECISIONS)
-- [ ] Edge cases from README §7: ~~per-session lock~~ (done in step 4), file type/size checks, different-company warning, friendly errors
-- [ ] Reject files under ~50 words; strip `\x00` before saving (README §9)
+- [x] Edge cases from README §7: per-session lock (step 4), different-company warning (E10), file links only to `files.slack.com`, `.docx` zip-bomb guard (20 MB unpacked); type/size checks and friendly errors were already in place
+- [ ] Reject files under ~50 words; strip `\x00` before saving (README §9): not built, listed in README §9 and DECISION_DOC §3
 - [x] README "Running locally" verified from a fresh clone (empty DB, no model cache): tables created, 70 sections embedded, Slack connected, health ok, 175 tests pass, eval 90%; added the missing steps (copy `.env`, where to get the keys, link to Slack setup, how to run tests)
-- [x] `docs/DECISION_DOC.md` (1–2 pages, honest about what is unfinished); update §3 if the M6 extras get built
-- [ ] Demo video (3–5 min): upload → proposal → change request → revised DOCX
-- [ ] `/code-review`, `/security-review`; final commit and push
+- [x] `docs/DECISION_DOC.md` (1–2 pages, honest about what is unfinished); §3 updated after the extras
+- [ ] Demo video (3–5 min): upload → proposal → change request → revised DOCX (user, after a rehearsal in a fresh channel)
+- [x] `/code-review`, security review (by hand); final commit and push
 
 ---
 
@@ -77,3 +77,4 @@ _One line per session: date, milestone, what was done, what is next._
 - 2026-12-14: M3: Intake agent done. Live in Slack: budget + timeline conflicting with both quotes, shipping software missing, industry [retail, distribution], one Groq call (~7 s). Quote check caught paraphrased quotes on early runs; prompt fixed. Gemini fallback tested live. Next: M4 Research + Writer + DOCX.
 - 2026-12-14: M4: Research + Writer + DOCX done, wired as a LangGraph graph. Live in Slack: upload → DOCX in 30 s, "Based on: Northgate, Cornerstone", 3 yellow "To be confirmed" (budget, go-live, shipping), ~13.5K tokens. Found: gpt-oss has no parallel tool calls (Research became a capped loop); Groq rejects ~3/8 strict-JSON answers (now → Gemini); Slack posts files late (bot waits). A Northstar upload in Brightline's channel was ignored and Brightline v2 drafted: the planned M5/M6 items, kept where they are (user's choice). Next: M5 Router, questions, revisions, approval.
 - 2026-12-14: M5: Router, questions, revisions, approval, duplicate check, new upload + [Regenerate], built in 5 committed steps. Live 8-step demo in Slack passed, including a restart (question + revision from the DB alone): revisions 7–9 s, ~3–4K tokens each, other sections byte-identical. The demo found 6 problems; fixed now: failed upload blocked its own re-upload, Intake cut off for two calls (+ the "…" quote regression of that fix), small-model answer missing Q4, approval wording. Moved to M6: quote speaker check, renamed items in "what changed". Next: M6 (starts with the messages.py split + escaping).
+- 2026-12-14: M6: hardening + submission. All Slack text in messages.py with outside text escaped; DECISION_DOC written; README followed from a fresh clone (38 s to ready, eval 90%); code + security review: 7 real problems fixed (half-finished data after failures, concurrent requests, prompt fences, Postgres open to the network; 127.0.0.1 fixed a 2 s Windows delay); then the token sent only to files.slack.com, a .docx zip-bomb guard, and the different-company warning (E10, checked on the real model). 208 tests pass. Quote speaker check and renamed items skipped (future work). Next: the user's rehearsal in a fresh channel, then the demo video (D4) and sharing the repo (D1).
