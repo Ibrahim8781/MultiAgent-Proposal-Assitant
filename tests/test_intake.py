@@ -195,3 +195,14 @@ async def test_quote_with_a_skipped_part_is_dropped(fake_llm):
     fake_llm["profile"] = make_profile(problem=fact(quotes=[skipped]))
     profile = await intake.run(intake_input())
     assert profile.problem.quotes == []
+
+
+def test_a_profile_saved_before_m6_still_loads():
+    stored = make_profile().model_dump(mode="json")
+    del stored["transcript_companies"]
+    assert ClientProfile.model_validate(stored).transcript_companies == []
+
+
+def test_intake_is_asked_for_the_company_of_each_call():
+    assert "transcript_companies" in ClientProfile.model_json_schema()["required"]
+    assert "Read each call on its own" in intake.SYSTEM_PROMPT

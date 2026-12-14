@@ -20,6 +20,7 @@ from app.slack.handlers import (
 )
 from app.slack.messages import FAILURE_REPLIES, FAILURE_REPLY
 from tests.proposal_fixtures import make_proposal
+from tests.test_intake import make_profile
 
 pytestmark = pytest.mark.db
 
@@ -135,3 +136,22 @@ async def test_transcript_that_could_not_be_indexed_is_not_kept(pool, monkeypatc
     finally:
         async with pool.connection() as conn:
             await conn.execute("DELETE FROM sessions WHERE slack_channel_id = %s", (channel_id,))
+
+
+async def test_call_with_another_company_is_not_kept(pool, uploaded):
+    channel_id, saved = uploaded
+    reply, posted = collecting_reply(channel_id)
+    graph = FakeGraph(
+        updates=[
+            {"router": {"route": Route(kind="transcript_update"), "sections": []}},
+            {"intake": {"different_company": "Northstar", "previous_profile": make_profile()}},
+        ]
+    )
+
+    await process_upload(pool, graph, None, reply, [saved])
+
+    assert posted[-1].startswith("This looks like a call with Northstar, but this channel is for")
+    sql = "SELECT count(*) FROM transcripts WHERE session_id = %s"
+    assert await count(pool, sql, saved.session_id) == 0
+    sql = "SELECT count(*) FROM chunks WHERE session_id = %s"
+    assert await count(pool, sql, saved.session_id) == 0

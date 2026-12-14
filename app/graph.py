@@ -4,6 +4,7 @@
            ├ regenerate ────────────────► research ─┘          │
            ├ change_request ────► revise ──────────────────────┘
            ├ transcript_update ─► intake ─► END (summary + [Regenerate proposal])
+           │   (intake ─► END also when a call is with a different company: nothing is saved)
            ├ question ──────────► answer (Research in question mode) ─► END
            └ anything else ─────► END (the Slack handler replies from the route)
 
@@ -15,6 +16,7 @@ database pool, so the state holds plain data only.
 """
 
 import logging
+import re
 from typing import Any, TypedDict
 from uuid import UUID
 
@@ -47,6 +49,10 @@ logger = logging.getLogger(__name__)
 
 # How much conversation the Router sees, so "do the same for budget" can be understood.
 ROUTER_HISTORY = 4
+# Words that don't tell companies apart: "Brightline" and "Brightline Retail Group Inc." match.
+GENERIC_COMPANY_WORDS = frozenset(
+    {"the", "inc", "ltd", "llc", "plc", "co", "corp", "corporation", "company", "group", "limited"}
+)
 
 
 class RunState(TypedDict, total=False):
@@ -66,6 +72,7 @@ class RunState(TypedDict, total=False):
     answer: Answer
     version: int
     approved_version: int | None  # an earlier version that stays approved, if any
+    different_company: str  # set: a call is with another client; nothing was saved
     docx: bytes
 
 
@@ -100,6 +107,9 @@ def build_graph(pool: AsyncConnectionPool) -> Any:
         previous = await repo.load_client_profile(pool, session_id)
         transcripts = await repo.list_transcripts(pool, session_id)
         profile = await intake.run(IntakeInput(session_id=session_id, transcripts=transcripts))
+        if other := different_company(previous, profile):
+            logger.info("session=%s call with a different company: %r", session_id, other)
+            return {"different_company": other, "previous_profile": previous}
         await repo.save_client_profile(pool, session_id, profile)
         logger.info(
             "session=%s intake saved (%d open questions)",
@@ -200,7 +210,33 @@ def next_after_router(state: RunState) -> str:
 
 def next_after_intake(state: RunState) -> str:
     # A new transcript in a session with a draft: stop here; the user decides about a new draft.
-    return END if state["route"].kind == "transcript_update" else "research"
+    if "different_company" in state or state["route"].kind == "transcript_update":
+        return END
+    return "research"
+
+
+def different_company(previous: ClientProfile | None, profile: ClientProfile) -> str | None:
+    """The company a call is with, if it is not this channel's client (known from earlier
+    transcripts). None when they match or either side is unknown."""
+    if previous is None or previous.company.status != "present" or not previous.company.value:
+        return None
+    for transcript in profile.transcript_companies:
+        if transcript.company and not same_company(transcript.company, previous.company.value):
+            return transcript.company
+    return None
+
+
+def same_company(first: str, second: str) -> bool:
+    """Loose match: one name's words contain the other's, ignoring case, punctuation and words
+    like "Inc" or "Group". Unclear names count as the same, so a real follow-up isn't refused."""
+    first_words, second_words = _company_words(first), _company_words(second)
+    if not first_words or not second_words:
+        return True
+    return first_words <= second_words or second_words <= first_words
+
+
+def _company_words(name: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", name.lower())) - GENERIC_COMPANY_WORDS
 
 
 def _writer_output(result: WriterResult) -> RunState:

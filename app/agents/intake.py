@@ -41,7 +41,10 @@ Rules:
 - integrations: one item per system the solution must connect to, including systems that are
   wanted but not chosen yet (status missing, with a note).
 - constraints: must-haves and limits such as in-house skills, systems to keep, usability needs.
-- stakeholders: the client's people (not the consultant), with their stated roles."""
+- stakeholders: the client's people (not the consultant), with their stated roles.
+- transcript_companies: one item per transcript, with its file name and the client company that
+  one call is with. Read each call on its own for this: take the name from its header, or from
+  what its speakers say ("I run operations at Acme"). Null only if that call never names it."""
 
 # Evidence kept per fact. Small on purpose: with two transcripts, Groq's answer ran out of room
 # and was cut off before the last field (seen live in M5).

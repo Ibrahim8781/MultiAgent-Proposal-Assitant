@@ -13,6 +13,7 @@ from app.slack.messages import (
     approved_note,
     buttons_replaced,
     delivery_comment,
+    different_company_reply,
     duplicate_reply,
     escape,
     intake_summary,
@@ -242,6 +243,10 @@ def injected_proposal():
         lambda: upload_receipt("call.txt", f"{PING} Corp", 10),
         lambda: upload_receipt(f"{PING}.txt", None, 10),
         lambda: duplicate_reply(f"{PING}.txt"),
+        lambda: different_company_reply(f"{PING} Logistics", make_profile()),
+        lambda: different_company_reply(
+            "Northstar", make_profile(company=fact(value=PING, quotes=[]))
+        ),
         lambda: rejection_reply(ValueError(f"I can't read `{PING}.exe`.")),
         lambda: intake_summary(injected_profile()),
         lambda: open_questions_text(injected_profile()),
@@ -270,3 +275,15 @@ def test_outside_text_is_escaped_in_every_message(build):
 def test_own_mentions_are_not_escaped():
     assert approved_note(3, "U123") == ":white_check_mark: v3 approved by <@U123>"
     assert regenerating_note("U123") == "Regenerating, requested by <@U123>…"
+
+
+def test_different_company_reply_names_both_companies():
+    assert different_company_reply("Northstar Logistics", make_profile()) == (
+        "This looks like a call with Northstar Logistics, but this channel is for Brightline. "
+        "Please use a new channel for a new client."
+    )
+
+
+def test_no_intake_summary_when_the_call_is_with_another_company():
+    state = {"route": Route(kind="new_proposal"), "different_company": "Northstar"}
+    assert progress_message("intake", state) is None

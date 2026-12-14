@@ -128,6 +128,8 @@ def progress_message(node: str, state: dict[str, Any]) -> str | None:
         return f"Revising {section_titles(state['sections'], route.section_ids)}…"
     if node == "router":
         return ROUTE_PROGRESS.get(route.kind)
+    if node == "intake" and "different_company" in state:
+        return None
     if node == "intake" and route.kind == "new_proposal":
         return f"{intake_summary(state['profile'])}\nSearching past proposals…"
     if node == "research":
@@ -159,6 +161,15 @@ def answer_message(answer: Answer) -> str:
     for quote in answer.quotes:
         lines.append(f"> “{escape(quote.text)}” ({escape(quote.speaker)})")
     return _fit_block("\n".join(lines))
+
+
+def different_company_reply(other: str, previous: ClientProfile) -> str:
+    """A call with another client was uploaded here; it was not added."""
+    return (
+        f"This looks like a call with {escape(other)}, but this channel is for "
+        f"{escape(previous.company.value or 'another client')}. "
+        "Please use a new channel for a new client."
+    )
 
 
 def update_message(previous: ClientProfile | None, profile: ClientProfile, version: int) -> str:

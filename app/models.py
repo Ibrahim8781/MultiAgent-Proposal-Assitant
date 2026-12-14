@@ -134,6 +134,13 @@ class OpenQuestion(BaseModel):
     detail: str
 
 
+class TranscriptCompany(BaseModel):
+    file: str = Field(description="The transcript's file name, from its `file` attribute.")
+    company: str | None = Field(
+        description="The client company this one call is with. Null if the call doesn't say."
+    )
+
+
 class ClientProfile(BaseModel):
     company: Fact
     industries: list[Industry] = Field(
@@ -152,6 +159,20 @@ class ClientProfile(BaseModel):
     constraints: list[NamedFact] = Field(
         description="Limits and must-haves: in-house skills, systems to keep, usability needs."
     )
+    # Per call, so a different client's call in this channel is noticed: read together, the
+    # calls blend into one profile (seen live in M4: a Northstar call was silently ignored).
+    transcript_companies: list[TranscriptCompany] = Field(
+        description="One item per transcript: which client company that call is with."
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _profiles_saved_before_m6(cls, data: object) -> object:
+        """Profiles stored before M6 have no transcript_companies. (Not a field default: Groq
+        strict mode rejects those, and the LLM must always fill it in.)"""
+        if isinstance(data, dict) and "transcript_companies" not in data:
+            data = {**data, "transcript_companies": []}
+        return data
 
     def facts(self) -> list[tuple[str, Fact]]:
         """Every fact with a human-readable label, in display order."""

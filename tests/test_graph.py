@@ -7,10 +7,10 @@ import pytest
 from app import graph
 from app.agents import intake, research, router, writer
 from app.db import repo
-from app.models import Answer, Route, StoredVersion, WriterResult
+from app.models import Answer, Route, StoredVersion, TranscriptCompany, WriterResult
 from app.rag import store
 from tests.proposal_fixtures import make_proposal, research_result
-from tests.test_intake import make_profile
+from tests.test_intake import fact, make_profile
 
 
 @pytest.fixture
@@ -173,3 +173,68 @@ async def test_regenerate_uses_the_stored_profile_without_intake(fakes):
     assert nodes == ["router", "research", "writer", "save", "render"]
     assert calls == ["router", "load profile", "research", "writer", "save version (note: None)"]
     assert final["profile"] is not None
+
+
+def intake_finds(monkeypatch, profile) -> None:
+    async def fake_intake(intake_input):
+        return profile
+
+    monkeypatch.setattr(intake, "run", fake_intake)
+
+
+def calls_with(*companies: str | None):
+    return make_profile(
+        transcript_companies=[
+            TranscriptCompany(file=f"call{n}.txt", company=company)
+            for n, company in enumerate(companies)
+        ]
+    )
+
+
+async def test_call_with_another_company_stops_after_intake_and_saves_nothing(fakes, monkeypatch):
+    calls, route, _ = fakes
+    route["value"] = Route(kind="transcript_update")
+    intake_finds(monkeypatch, calls_with("Brightline Retail Group", "Northstar Logistics"))
+    nodes, final = await run_graph("upload")
+    assert nodes == ["router", "intake"]
+    assert "save profile" not in calls
+    assert final["different_company"] == "Northstar Logistics"
+    assert "profile" not in final and final["previous_profile"] is not None
+
+
+async def test_new_proposal_with_another_company_writes_nothing(fakes, monkeypatch):
+    calls, _, _ = fakes
+    intake_finds(monkeypatch, calls_with("Northstar Logistics"))
+    nodes, final = await run_graph("upload")
+    assert nodes == ["router", "intake"]
+    assert calls == ["router", "load profile", "load transcripts"]
+    assert final["different_company"] == "Northstar Logistics"
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "same"),
+    [
+        ("Brightline", "Brightline Retail Group", True),
+        ("Brightline Retail Group Inc.", "brightline retail", True),
+        ("The Acme Company", "ACME", True),
+        ("Brightline Retail Group", "Northstar Logistics", False),
+        ("Acme Retail", "Acme Logistics", False),
+        ("Group", "Northstar", True),  # nothing but generic words: can't tell, so not refused
+    ],
+)
+def test_same_company(first, second, same):
+    assert graph.same_company(first, second) is same
+
+
+@pytest.mark.parametrize(
+    ("previous", "profile", "expected"),
+    [
+        (None, calls_with("Northstar"), None),  # first upload: nothing to compare with
+        (make_profile(), calls_with("Brightline Retail Group"), None),
+        (make_profile(), calls_with("Brightline", None), None),  # a call that doesn't say
+        (make_profile(), calls_with("Brightline", "Northstar"), "Northstar"),
+        (make_profile(company=fact(value=None, quotes=[])), calls_with("Northstar"), None),
+    ],
+)
+def test_different_company(previous, profile, expected):
+    assert graph.different_company(previous, profile) == expected

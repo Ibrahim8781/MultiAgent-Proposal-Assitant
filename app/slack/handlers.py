@@ -239,7 +239,9 @@ async def process_upload(
     """Run the upload request. If it fails, the transcripts it saved are removed: a failed upload
     does not count as received, so the duplicate check doesn't block uploading it again (seen
     live: Intake failed, the user was told to re-upload, and the re-upload was refused)."""
-    if not await run_request(pool, graph, client, reply, "upload"):
+    state = await run_request(pool, graph, client, reply, "upload")
+    if state is None or "different_company" in state:
+        # A call with another client is not kept either: this channel stays one client's.
         await forget_transcripts(pool, saved)
 
 
@@ -294,10 +296,10 @@ async def run_request(
     reply: Reply,
     kind: RequestKind,
     text: str = "",
-) -> bool:
+) -> dict[str, Any] | None:
     """Run the graph for one request (upload, text or regenerate), posting progress after each
-    step, then deliver the DOCX or answer from the route. False if it failed (the user has been
-    told)."""
+    step, then deliver the DOCX or answer from the route. Returns the final state, or None if it
+    failed (the user has been told)."""
     session_id = None
     state: dict[str, Any] = {}
     try:
@@ -308,7 +310,7 @@ async def run_request(
         await _run_with_progress(graph, reply, state)
         answer = await _respond(client, reply, state)
         await repo.save_message(pool, session_id, "assistant", answer)
-        return True
+        return state
     except llm.LLMError:
         logger.exception("session=%s %s request: no valid LLM answer", session_id, kind)
         failure = messages.FAILURE_REPLIES[kind][0]
@@ -318,7 +320,7 @@ async def run_request(
         failure = messages.FAILURE_REPLIES[kind][1]
     await _undo_new_version(pool, state)
     await _reply_failure(reply, kind, failure)
-    return False
+    return None
 
 
 async def _respond(client: AsyncWebClient, reply: Reply, state: dict[str, Any]) -> str:
@@ -327,6 +329,11 @@ async def _respond(client: AsyncWebClient, reply: Reply, state: dict[str, Any]) 
         return await _deliver(client, reply, state)
     if "answer" in state:
         answer = messages.answer_message(state["answer"])
+        await reply(answer)
+    elif "different_company" in state:
+        answer = messages.different_company_reply(
+            state["different_company"], state["previous_profile"]
+        )
         await reply(answer)
     elif state["route"].kind == "transcript_update":
         answer = messages.update_message(
