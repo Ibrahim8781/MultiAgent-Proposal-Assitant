@@ -39,6 +39,9 @@ def test_route_replies():
     assert route_reply(Route(kind="other"), sections) == HELP_REPLY
     clarify = route_reply(Route(kind="clarify"), sections)
     assert clarify.startswith("Which section") and "*Timeline &lt;draft&gt;*" in clarify
+    assert clarify.endswith(
+        "I can change existing sections; adding or removing a section isn't supported yet."
+    )
 
 
 def test_upload_receipt_with_company():

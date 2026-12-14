@@ -46,6 +46,7 @@ Three rules hold it together:
 | **Reviewer agent** (fact-check the draft) | Extra calls against a ~200K tokens/day free budget | The Writer sometimes copies a past client's price without a "To be confirmed" mark. Code logs each one; it does not block |
 | **Quote speaker check** | Found in the last demo | A quote's words are verified, not who said them. Live, Marcus's words were credited to Jenny once |
 | **Renamed items in "what changed"** | Found in the last demo | "Shipping software" (missing) renamed "ShipStation" shows as *new* instead of *missing → present* |
+| **Adding or removing a section** | A revision rewrites existing sections by ID; a new section needs a place in the outline and a new ID, and removal must keep the required ones | "Add a risks section" gets the "which section?" reply, which now says adding or removing isn't supported yet |
 | **Different companies in the very first upload** | The warning compares each call with the channel's saved client; before the first proposal there is none | Two clients' calls uploaded together at the start are read as one client |
 | **Upload checks:** minimum length, "is this a conversation?", NUL characters, old Windows encodings, Word tables | Found by testing; each documented with a fix in the README | Bad files get a generic error or go through |
 | **Crash recovery, several instances, deleting a client's data** | Need a job queue, HTTP mode and a deletion command; out of scope for a single-instance demo | A crash mid-request needs the user to ask again; deletion is manual SQL |

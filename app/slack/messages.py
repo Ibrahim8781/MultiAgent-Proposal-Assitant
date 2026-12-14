@@ -150,7 +150,9 @@ def route_reply(route: Route, sections: list[SectionRef]) -> str:
         titles = ", ".join(f"*{escape(section.title)}*" for section in sections)
         return (
             f"Which section should I change? The draft has: {titles}. "
-            "Reply to this message in a thread, naming the section."
+            "Reply to this message in a thread, naming the section. "
+            # "Add a risks section" also lands here: say so, rather than seem not to understand.
+            "I can change existing sections; adding or removing a section isn't supported yet."
         )
     return HELP_REPLY
 
