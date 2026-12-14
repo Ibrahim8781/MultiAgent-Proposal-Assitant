@@ -2,7 +2,7 @@
 
 A Slack bot that turns a client discovery-call transcript into a tailored **DOCX proposal**, using past proposals as reference. The consultant can ask questions about the call, request changes to specific sections, and come back days later to continue.
 
-> **Status:** design agreed, build in progress. See [Build status](#11-build-status).
+> **Status:** milestones 1–5 built and tested live in Slack; milestone 6 (hardening and submission) in progress. See [Build status](#11-build-status). Design summary and trade-offs: [docs/DECISION_DOC.md](docs/DECISION_DOC.md).
 
 ---
 
@@ -218,27 +218,40 @@ Found by uploading real and deliberately bad files. Each one is understood and h
 
 ## 10. Running locally
 
+Checked from a fresh clone on an empty database (Windows 10): about 15 minutes, most of it creating the Slack app.
+
+**You need:** [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 for you if needed), Docker Desktop, and a Slack workspace where you can install apps.
+
+1. **Get the keys.**
+   - Slack bot token (`xoxb-…`) and app token (`xapp-…`): follow [docs/SLACK_SETUP.md](docs/SLACK_SETUP.md) (≈10 minutes; a manifest sets the scopes, events and buttons).
+   - Groq API key (free): https://console.groq.com/keys
+   - Gemini API key (free, optional, used only when Groq fails): https://aistudio.google.com/apikey
+2. **Create `.env`:** copy `.env.example` to `.env` and fill in the four keys. Everything else has a working default.
+
+   | Env variable | Purpose |
+   |---|---|
+   | `SLACK_BOT_TOKEN` | Bot token (`xoxb-…`) |
+   | `SLACK_APP_TOKEN` | App-level token for Socket Mode (`xapp-…`) |
+   | `GROQ_API_KEY` | Primary LLM |
+   | `GEMINI_API_KEY` | Fallback LLM (optional) |
+   | `DATABASE_URL` | Already set: `postgresql://app:app@localhost:5434/proposals` |
+3. **Start it:**
+   ```bash
+   docker compose up -d      # Postgres + pgvector on port 5434
+   uv sync                   # exact dependency versions from uv.lock
+   uv run python -m app.main # creates the tables, loads the 10 past proposals, connects to Slack
+   ```
+   The first start takes about 40 seconds: it downloads the ~70 MB embedding model into `.cache/`. Warnings from Hugging Face about `HF_TOKEN` and symlinks are harmless. It is ready when the log says `Slack Socket Mode connected; app ready`.
+4. **Check it:** `curl http://127.0.0.1:8000/health` returns `{"status":"ok","database":true}`. In Slack, invite the bot to a channel (`/invite @Proposal Assistant`) and upload `data/sample/client_transcript.txt`; the proposal arrives in about 30 seconds.
+5. **Optional:**
+   ```bash
+   uv run pytest                            # 175 tests, ~10 s; needs the database running; no LLM calls
+   uv run pytest -m llm                     # the few tests that call the real LLM (spend tokens)
+   uv run python -m scripts.eval_retrieval  # retrieval quality: hit rate@4 90%, MRR 0.73
+   ```
+
 > Start the app with `python -m app.main`, not the `uvicorn` command: on Windows, uvicorn's default
 > event loop does not work with the async Postgres driver, so `app/main.py` picks a compatible one.
-
-**Prerequisites:** Python 3.11+, [uv](https://docs.astral.sh/uv/), Docker Desktop, a Slack workspace where you can install apps.
-
-| Env variable | Purpose |
-|---|---|
-| `SLACK_BOT_TOKEN` | Bot token (`xoxb-…`) |
-| `SLACK_APP_TOKEN` | App-level token for Socket Mode (`xapp-…`) |
-| `GROQ_API_KEY` | Primary LLM |
-| `GEMINI_API_KEY` | Fallback LLM (optional) |
-| `DATABASE_URL` | `postgresql://app:app@localhost:5434/proposals` |
-
-```bash
-docker compose up -d      # Postgres + pgvector (port 5434)
-uv sync                   # exact dependency versions from uv.lock
-uv run python -m app.main # FastAPI + Slack bot; loads past proposals on startup
-                          # (first start downloads the ~70 MB embedding model into .cache/)
-uv run python -m scripts.eval_retrieval   # optional: retrieval hit rate
-curl http://127.0.0.1:8000/health   # {"status":"ok","database":true}
-```
 
 **Sample transcripts** (in `data/sample/`, for testing):
 - `client_transcript.txt`: the discovery call provided with the assessment (Brightline Retail Group).

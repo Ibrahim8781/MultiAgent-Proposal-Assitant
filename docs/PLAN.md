@@ -60,7 +60,7 @@ Rule: every milestone ends with a working app, passing tests and a git commit.
 - [ ] **Renamed items in "what changed" (found in the M5 demo):** `changes_since` matches integrations/constraints by name, so "Shipping software" (missing) re-named "ShipStation" (present) shows as "New" instead of "missing → present"
 - [ ] Edge cases from README §7: per-session lock, file type/size checks, different-company warning, friendly errors
 - [ ] Reject files under ~50 words; strip `\x00` before saving (README §9)
-- [ ] README "Running locally" verified from a fresh clone
+- [x] README "Running locally" verified from a fresh clone (empty DB, no model cache): tables created, 70 sections embedded, Slack connected, health ok, 175 tests pass, eval 90%; added the missing steps (copy `.env`, where to get the keys, link to Slack setup, how to run tests)
 - [x] `docs/DECISION_DOC.md` (1–2 pages, honest about what is unfinished); update §3 if the M6 extras get built
 - [ ] Demo video (3–5 min): upload → proposal → change request → revised DOCX
 - [ ] `/code-review`, `/security-review`; final commit and push
