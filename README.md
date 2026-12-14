@@ -199,11 +199,10 @@ The test transcript contains deliberate contradictions. The system surfaces them
 | LLM tagging of past proposals' industry | A 10-file library is tagged by hand in `metadata.json` for free and repeatably | When the library grows, an LLM proposes the industry (from the fixed list) for new files and a person confirms it |
 
 ### Known gaps in upload handling (found by testing milestone 1)
-Found by uploading real and deliberately bad files. Each one is understood and has a planned fix; none below is built yet. Ordered by risk. (Fixed in M5 and removed from this list: the same transcript stored twice, now caught by a SHA-256 fingerprint; the bot replying to every message, now only mentions, DMs and its own threads.)
+Found by uploading real and deliberately bad files. Each one is understood and has a planned fix; none below is built yet. Ordered by risk. (Fixed and removed from this list: the same transcript stored twice, now caught by a SHA-256 fingerprint (M5); the bot replying to every message, now only mentions, DMs and its own threads (M5); transcript text echoed into Slack unescaped, now escaped in `app/slack/messages.py`, where all outgoing text is built (M6).)
 
 | Gap | What happens today | Why it matters | Next step |
 |---|---|---|---|
-| **Transcript text echoed into Slack unescaped** | The upload reply repeats the `Company:` line and the filename as written | A transcript with `Company: <!channel>` makes the bot ping the whole channel. Transcripts are untrusted data | Escape `&`, `<`, `>` in every piece of user-supplied text the bot posts (Slack's own rule). Do in M6 |
 | **Far-too-short files accepted** | A file containing only `a` was saved as a 1-word transcript | Intake would run on nothing and report every field as `missing` | Minimum length (about 50 words, in config); reply "too short to be a call transcript" |
 | **Text that isn't a conversation is accepted** | Any `.txt`/`.md`/`.docx` with words passes | A recipe or contract would go through the whole pipeline | Check for speaker turns (`Name: …` lines); otherwise ask the user to confirm |
 | **NUL characters crash the save** | Postgres text columns reject the `\x00` character; the user gets the generic "something went wrong" | A badly exported file fails with no useful explanation | Strip `\x00` before saving |

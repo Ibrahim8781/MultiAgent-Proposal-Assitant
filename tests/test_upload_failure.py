@@ -10,7 +10,8 @@ from app import llm
 from app.db import repo
 from app.models import Route
 from app.rag import chunking, store
-from app.slack.handlers import FAILURE_REPLIES, Reply, SavedTranscript, process_upload
+from app.slack.handlers import Reply, SavedTranscript, process_upload
+from app.slack.messages import FAILURE_REPLIES
 
 pytestmark = pytest.mark.db
 

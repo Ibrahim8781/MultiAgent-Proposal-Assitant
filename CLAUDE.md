@@ -28,6 +28,7 @@ Lead with the "what" and "why"; put technical details last and keep them brief.
 - `app/rag/`: chunking (pure), embeddings, store (pgvector), ingest
 - `app/db/`: schema.sql + repo.py (**all SQL lives in repo.py or store.py**)
 - `app/slack/`: Bolt handlers (no business logic) + `files.py` (Slack file download and text extraction)
+  + `messages.py` (**all text and Block Kit the bot posts**; every outside value goes through `escape()`)
 - `app/render/`: DOCX rendering (pure function)
 - `app/llm.py`: **the only module that calls LLM providers**
 - `app/config.py`: **the only module that reads environment variables**

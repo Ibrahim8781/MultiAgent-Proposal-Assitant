@@ -218,3 +218,9 @@ Format: date, decision, why, what we gave up.
 
 ### 2026-12-14: Tokens (measured, M5)
 - Router ~0.8K (small model) per message. Question: ~3K small + ~2.2K main. Revision: 3.3–4.3K main. New upload with a draft: Intake ~5.6K main. Regenerate: Research ~5.8K small + Writer ~4.9K main. The whole M5 session used about 25K main-model tokens, plus one failed Groq call Groq doesn't report.
+
+### 2026-12-14: All outgoing Slack text in `app/slack/messages.py`; outside values escaped where inserted
+- **Why:** `handlers.py` had grown to 621 lines of event handling mixed with reply wording, and escaping was applied in some builders but not others. The upload receipt posted the transcript's `Company:` line and the filename as written, so `Company: <!channel>` would ping the whole channel (README known gap). Now handlers decide *what* happens (358 lines) and `messages.py` decides *what is said*.
+- **Rule (from Slack's formatting docs, checked):** `&`, `<`, `>` are control characters; escape them in values from outside (transcript text, filenames, AI output, user text), not in the whole message, which would break the bot's own `<@user>` mentions. The docs don't say whether mentions inside backticks are parsed, so filenames in backticks are escaped too. Plain "@channel" doesn't notify unless `link_names` is passed; we never pass it.
+- **Proof:** one parametrised test sends `<!channel>` through every builder that takes outside text and checks it comes out escaped; another checks the bot's own mentions are not.
+- **Gave up:** the wording of upload-check errors (`files.UploadRejected`) stays next to the check that raises it; `messages.rejection_reply` escapes it. Moving it would separate each check from its message.
