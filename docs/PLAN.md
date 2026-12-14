@@ -46,10 +46,14 @@ Rule: every milestone ends with a working app, passing tests and a git commit.
 - [ ] Question flow (answer with quotes)
 - [ ] Revision flow: Writer returns changed sections only; code merges by ID → v(N+1) → DOCX
 - [ ] Approve button; new upload in a session with a draft → summary + [Regenerate]
+- [ ] Skip a transcript already in the session (SHA-256 fingerprint of the text), reply "I already have this transcript" (README §9)
+- [ ] Router: reply only to mentions, DMs and the bot's own threads, not to every message (README §9)
 - **Accept:** "make the timeline section more detailed" → v2 DOCX; a test proves the other sections are byte-identical.
 
 ## M6: Hardening + submission (≈3h)
 - [ ] Edge cases from README §7: per-session lock, file type/size checks, different-company warning, friendly errors
+- [ ] Escape `&`, `<`, `>` in all user/LLM text the bot posts to Slack (security, README §9)
+- [ ] Reject files under ~50 words; strip `\x00` before saving (README §9)
 - [ ] README "Running locally" verified from a fresh clone
 - [ ] `docs/DECISION_DOC.md` (1–2 pages, honest about what is unfinished)
 - [ ] Demo video (3–5 min): upload → proposal → change request → revised DOCX
