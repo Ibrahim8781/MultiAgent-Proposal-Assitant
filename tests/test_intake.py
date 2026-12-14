@@ -49,7 +49,7 @@ def fake_llm(monkeypatch):
     calls = {}
 
     async def fake_structured_call(schema, system_prompt, user_prompt, **kwargs):
-        calls["system"], calls["user"] = system_prompt, user_prompt
+        calls["system"], calls["user"], calls["kwargs"] = system_prompt, user_prompt, kwargs
         return calls["profile"].model_copy(deep=True)
 
     monkeypatch.setattr(llm, "structured_call", fake_structured_call)
@@ -166,3 +166,18 @@ def test_changes_since_reports_new_topics_status_changes_and_people_only():
         "New people: Raj",
     ]
     assert after.changes_since(after) == []
+
+
+async def test_evidence_is_capped_after_verification_and_uses_low_reasoning(fake_llm):
+    """Seen live: with two transcripts Groq's answer was cut off. One quote per fact (two for a
+    conflict), and a verified quote is never dropped in favour of an invented one."""
+    invented = Quote(speaker="Marcus", text="we have unlimited budget")
+    fifty = Quote(speaker="Marcus", text="We've set aside fifty thousand")
+    fake_llm["profile"] = make_profile(
+        problem=fact(quotes=[invented, fifty, fifty]),
+        budget=fact("conflicting", "$50k vs more", [invented, fifty, fifty, fifty]),
+    )
+    profile = await intake.run(intake_input())
+    assert profile.problem.quotes == [fifty]
+    assert profile.budget.quotes == [fifty, fifty]
+    assert fake_llm["kwargs"]["reasoning_effort"] == "low"

@@ -11,6 +11,7 @@ from uuid import UUID
 from psycopg_pool import AsyncConnectionPool
 from pydantic import TypeAdapter
 
+from app.db import repo
 from app.models import Chunk, ProposalMetadata
 from app.rag import chunking, embeddings, store
 
@@ -65,6 +66,19 @@ async def ingest_proposals(pool: AsyncConnectionPool, proposals_dir: Path) -> In
     report = IngestReport(len(chunks), embedded, deleted)
     logger.info("Proposals ingested: %s", report)
     return report
+
+
+async def remove_transcript(
+    pool: AsyncConnectionPool, session_id: UUID, transcript_id: UUID, text: str
+) -> None:
+    """Undo saving a transcript: its search chunks (IDs are made from the transcript ID, so they
+    are recomputed, not guessed) and its row."""
+    chunk_ids = [chunk.id for chunk in chunking.chunk_transcript(session_id, transcript_id, text)]
+    removed = await store.delete_chunks(pool, chunk_ids)
+    await repo.delete_transcript(pool, transcript_id)
+    logger.info(
+        "session=%s transcript %s removed with %d chunks", session_id, transcript_id, removed
+    )
 
 
 async def index_transcript(

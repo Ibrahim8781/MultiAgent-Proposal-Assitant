@@ -47,14 +47,17 @@ async def structured_call(
     *,
     model: str | None = None,
     session_id: UUID | None = None,
+    reasoning_effort: str | None = None,
 ) -> SchemaT:
     """Ask for an answer shaped like `schema` and validate it with Pydantic. An invalid answer
-    gets one retry with the validation error; a second failure raises LLMError."""
+    gets one retry with the validation error; a second failure raises LLMError.
+    `reasoning_effort` (Groq gpt-oss: low/medium/high, default medium) trades the model's hidden
+    reasoning for room in the answer; Gemini ignores it."""
     messages: list[BaseMessage] = [SystemMessage(system_prompt), HumanMessage(user_prompt)]
-    groq_model = model or settings.llm_main_model
+    groq_chat = _groq_chat(model or settings.llm_main_model, schema, reasoning_effort)
     for attempt in (1, 2):
         result = await _invoke_with_fallback(
-            _groq_chat(groq_model, schema), lambda: _gemini_chat(schema), messages, session_id
+            groq_chat, lambda: _gemini_chat(schema), messages, session_id
         )
         _log_usage(schema.__name__, result.get("raw"), session_id)
         if result["parsed"] is not None:
@@ -137,8 +140,13 @@ def _log_usage(label: str, message: BaseMessage | None, session_id: UUID | None)
         )
 
 
-def _groq_chat(model: str, schema: type[BaseModel]) -> Any:
-    chat = ChatGroq(model=model, api_key=settings.groq_api_key, max_retries=2)
+def _groq_chat(model: str, schema: type[BaseModel], reasoning_effort: str | None = None) -> Any:
+    chat = ChatGroq(
+        model=model,
+        api_key=settings.groq_api_key,
+        max_retries=2,
+        reasoning_effort=reasoning_effort,
+    )
     # strict=True: Groq constrains decoding to the schema (supported on the gpt-oss models).
     return chat.with_structured_output(schema, method="json_schema", strict=True, include_raw=True)
 

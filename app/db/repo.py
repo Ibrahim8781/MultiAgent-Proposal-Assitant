@@ -272,3 +272,8 @@ async def backfill_transcript_fingerprints(pool: AsyncConnectionPool) -> tuple[i
             duplicates,
         )
     return filled, duplicates
+
+
+async def delete_transcript(pool: AsyncConnectionPool, transcript_id: UUID) -> None:
+    async with pool.connection() as conn:
+        await conn.execute("DELETE FROM transcripts WHERE id = %s", (transcript_id,))

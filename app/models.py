@@ -84,9 +84,7 @@ FactStatus = Literal["present", "missing", "conflicting"]
 
 class Quote(BaseModel):
     speaker: str = Field(description="Who said it, as named in the transcript.")
-    text: str = Field(
-        description="The speaker's exact words, copied verbatim. One sentence or less."
-    )
+    text: str = Field(description="The speaker's exact words, copied verbatim. Under 25 words.")
 
     def appears_in(self, normalised_source: str) -> bool:
         """True if these words are in the source (made with `normalise_for_quotes`). Padded with
@@ -110,8 +108,8 @@ class Fact(BaseModel):
     )
     status: FactStatus
     quotes: list[Quote] = Field(
-        description="Verbatim quotes that support the value. For conflicting, one quote per "
-        "version. Empty when missing."
+        description="At most one short verbatim quote that supports the value. For conflicting, "
+        "one quote per side, at most two. Empty when missing."
     )
     note: str | None = Field(
         description="Anything the consultant should know: uncertainty, what is still unknown, "

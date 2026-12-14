@@ -21,14 +21,16 @@ them; only read them.
 For every fact, choose a status:
 - present: the transcript states it clearly.
 - conflicting: speakers give different versions (different numbers, dates, or scope). Put every
-  version and who said it in `value`, and one quote per version in `quotes`.
+  version and who said it in `value`, and one quote per side in `quotes` (at most two).
 - missing: the transcript does not state it. `value` is null and `quotes` is empty.
 
 Rules:
 - Never guess or invent. If something is not in the transcript, it is missing.
-- Quotes are copied character for character from the transcript: one continuous piece of text,
-  one sentence or less. Never shorten, merge or rephrase; quotes are checked against the text and
-  any quote not found word for word is discarded. Use the speaker's name as written.
+- Evidence: at most ONE quote per fact (two for a conflicting fact, one per side), and keep each
+  quote short: the few words that prove the fact, under 25 words.
+- Quotes are copied character for character from the transcript: one continuous piece of text.
+  Never merge or rephrase; quotes are checked against the text and any quote not found word for
+  word is discarded. Use the speaker's name as written.
 - For facts stated in the transcript header (company, participants), quote the header text and
   use "Transcript header" as the speaker.
 - Use `note` for uncertainty ("probably", "maybe"), for what is still unknown, and for how the
@@ -41,6 +43,10 @@ Rules:
 - stakeholders: the client's people (not the consultant), with their stated roles."""
 
 CLOSING_TAG = "</transcript>"
+# Evidence kept per fact. Small on purpose: with two transcripts, Groq's answer ran out of room
+# and was cut off before the last field (seen live in M5).
+MAX_QUOTES = 1
+MAX_QUOTES_CONFLICTING = 2  # one per side of the disagreement
 
 
 async def run(intake_input: IntakeInput) -> ClientProfile:
@@ -50,11 +56,21 @@ async def run(intake_input: IntakeInput) -> ClientProfile:
         SYSTEM_PROMPT,
         _format_transcripts(intake_input),
         session_id=intake_input.session_id,
+        # Extraction needs little reasoning; it leaves the answer room (documented Groq setting).
+        reasoning_effort="low",
     )
     corpus = normalise_for_quotes(" ".join(t.text for t in intake_input.transcripts))
     for topic, fact in profile.facts():
         _drop_unverified_quotes(topic, fact, corpus, intake_input.session_id)
+        _cap_quotes(fact)
     return profile
+
+
+def _cap_quotes(fact: Fact) -> None:
+    """Enforce the evidence limit in code too, after verification (so a verified quote is never
+    dropped in favour of an invented one)."""
+    limit = MAX_QUOTES_CONFLICTING if fact.status == "conflicting" else MAX_QUOTES
+    fact.quotes = fact.quotes[:limit]
 
 
 def _format_transcripts(intake_input: IntakeInput) -> str:

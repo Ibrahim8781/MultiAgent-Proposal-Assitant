@@ -133,3 +133,10 @@ async def get_chunks(pool: AsyncConnectionPool, ids: list[UUID]) -> list[Retriev
             for row in await cursor.fetchall()
         }
     return [found[chunk_id] for chunk_id in ids if chunk_id in found]
+
+
+async def delete_chunks(pool: AsyncConnectionPool, ids: list[UUID]) -> int:
+    """Delete chunks by ID. Returns rows deleted."""
+    async with pool.connection() as conn:
+        cursor = await conn.execute("DELETE FROM chunks WHERE id = ANY(%s)", (ids,))
+        return cursor.rowcount

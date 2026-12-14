@@ -222,6 +222,13 @@ def stored(version: int, status: str = "draft") -> StoredVersion:
     [
         (2, True, None, "Draft v2 approved. Any later change will create a new draft."),
         (1, False, stored(2), "v1 is outdated; the latest draft is v2. Approve that one."),
+        # Seen live: the latest version was already approved, so "approve that one" was wrong.
+        (
+            2,
+            False,
+            stored(3, "approved"),
+            "v2 is outdated; the latest version, v3, is already approved.",
+        ),
         (2, False, stored(2, "approved"), "v2 is already approved."),
         (3, False, stored(2), "I can't find v3 of the proposal."),
         (1, False, None, "I can't find v1 of the proposal."),

@@ -53,7 +53,7 @@ class FakeChat:
 @pytest.fixture
 def providers(monkeypatch):
     fakes = {"groq": FakeChat([]), "gemini": FakeChat([])}
-    monkeypatch.setattr(llm, "_groq_chat", lambda model, schema: fakes["groq"])
+    monkeypatch.setattr(llm, "_groq_chat", lambda model, schema, effort=None: fakes["groq"])
     monkeypatch.setattr(llm, "_gemini_chat", lambda schema: fakes["gemini"])
     monkeypatch.setattr(settings, "gemini_api_key", SecretStr("test-key"))
     return fakes
@@ -137,6 +137,8 @@ async def test_tool_turn_falls_back_to_gemini(monkeypatch):
 @pytest.mark.llm
 async def test_gemini_fallback_really_answers(monkeypatch):
     """Forces the Groq path to fail so the real Gemini model answers."""
-    monkeypatch.setattr(llm, "_groq_chat", lambda model, schema: FakeChat([rate_limited()]))
+    monkeypatch.setattr(
+        llm, "_groq_chat", lambda model, schema, effort=None: FakeChat([rate_limited()])
+    )
     answer = await llm.structured_call(Answer, "Answer in JSON.", "What is the capital of France?")
     assert "paris" in answer.city.lower()

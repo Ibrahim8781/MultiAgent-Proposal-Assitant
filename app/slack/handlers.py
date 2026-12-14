@@ -14,7 +14,7 @@ import asyncio
 import logging
 import re
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 from uuid import UUID
 
 from psycopg_pool import AsyncConnectionPool
@@ -46,11 +46,12 @@ MessageKind = Literal["file", "text", "ignore"]
 FAILURE_REPLY = "Sorry, something went wrong on my side while reading that. Please try again."
 # Failure replies per request kind: (AI unavailable, anything else).
 FAILURE_REPLIES: dict[RequestKind, tuple[str, str]] = {
+    # A failed upload is not kept (see process_upload), so uploading it again really works.
     "upload": (
-        "I saved the transcript, but couldn't finish the proposal right now (the AI service is "
-        "busy or unavailable). Please upload it again in a few minutes.",
-        "I saved the transcript, but something went wrong on my side while writing the "
-        "proposal. Please try again.",
+        "I couldn't finish reading the transcript right now (the AI service is busy or "
+        "unavailable), so I haven't kept it. Please upload it again in a few minutes.",
+        "Something went wrong on my side while working on the transcript, so I haven't kept it. "
+        "Please upload it again.",
     ),
     "text": (
         "Sorry, I couldn't do that right now (the AI service is busy or unavailable). Please try "
@@ -84,6 +85,12 @@ SHARE_CHECKS = 10
 # Slack's limit for one text block is 3,000 characters.
 MAX_BLOCK_TEXT = 2_900
 REASON_LABELS = {"conflicting": "Conflicting", "missing": "Missing", "unverified": "Unverified"}
+
+
+class SavedTranscript(NamedTuple):
+    session_id: UUID
+    transcript_id: UUID
+    text: str
 
 
 @dataclass
@@ -266,6 +273,10 @@ def approval_reply(clicked: int, approved: bool, latest: StoredVersion | None) -
         return f"Draft v{clicked} approved. Any later change will create a new draft."
     if latest is None or latest.version < clicked:
         return f"I can't find v{clicked} of the proposal."
+    if latest.version > clicked and latest.status == "approved":
+        return (
+            f"v{clicked} is outdated; the latest version, v{latest.version}, is already approved."
+        )
     if latest.version > clicked:
         return f"v{clicked} is outdated; the latest draft is v{latest.version}. Approve that one."
     return f"v{clicked} is already approved."
@@ -360,15 +371,15 @@ def build_app(pool: AsyncConnectionPool) -> AsyncApp:
             text = request_text(event, context.bot_user_id)
             await run_request(pool, graph, client, reply, "text", text)
             return
-        saved_any = False
+        saved = []
         for slack_file in event["files"]:
-            receipt, session_id = await receive_transcript(
+            receipt, transcript = await receive_transcript(
                 pool, client, event["channel"], slack_file
             )
             await reply(receipt)
-            saved_any = saved_any or session_id is not None
-        if saved_any:
-            await run_request(pool, graph, client, reply, "upload")
+            saved += [transcript] if transcript else []
+        if saved:
+            await process_upload(pool, graph, client, reply, saved)
 
     @app.action(APPROVE_ACTION_ID)
     async def on_approve(
@@ -409,9 +420,9 @@ def build_app(pool: AsyncConnectionPool) -> AsyncApp:
 
 async def receive_transcript(
     pool: AsyncConnectionPool, client: AsyncWebClient, channel_id: str, slack_file: dict[str, Any]
-) -> tuple[str, UUID | None]:
+) -> tuple[str, SavedTranscript | None]:
     """Download, validate and store one uploaded transcript. Returns the reply for the user, and
-    the session ID if the transcript was saved."""
+    what was saved (None if nothing was)."""
     session_id = None
     try:
         session_id = await repo.get_or_create_session(pool, channel_id)
@@ -442,7 +453,32 @@ async def receive_transcript(
         logger.exception("session=%s failed to receive transcript", session_id)
         return FAILURE_REPLY, None
     logger.info("session=%s saved transcript %s (%d words)", session_id, filename, word_count)
-    return upload_receipt(filename, files.find_company_name(text), word_count), session_id
+    receipt = upload_receipt(filename, files.find_company_name(text), word_count)
+    return receipt, SavedTranscript(session_id, transcript_id, text)
+
+
+async def process_upload(
+    pool: AsyncConnectionPool,
+    graph: Any,
+    client: AsyncWebClient,
+    reply: Reply,
+    saved: list[SavedTranscript],
+) -> None:
+    """Run the upload request. If it fails, the transcripts it saved are removed: a failed upload
+    does not count as received, so the duplicate check doesn't block uploading it again (seen
+    live: Intake failed, the user was told to re-upload, and the re-upload was refused)."""
+    if await run_request(pool, graph, client, reply, "upload"):
+        return
+    for transcript in saved:
+        try:
+            await ingest.remove_transcript(pool, *transcript)
+        except Exception:
+            # Boundary: log it; the user can still ask for help, but say what happened here.
+            logger.exception(
+                "session=%s could not remove failed transcript %s",
+                transcript.session_id,
+                transcript.transcript_id,
+            )
 
 
 async def approve(
@@ -483,9 +519,10 @@ async def run_request(
     reply: Reply,
     kind: RequestKind,
     text: str = "",
-) -> None:
-    """Run the graph for one request (upload or text), posting progress after each step, then
-    deliver the DOCX or answer from the route."""
+) -> bool:
+    """Run the graph for one request (upload, text or regenerate), posting progress after each
+    step, then deliver the DOCX or answer from the route. False if it failed (the user has been
+    told)."""
     session_id = None
     try:
         session_id = await repo.get_or_create_session(pool, reply.channel_id)
@@ -507,6 +544,7 @@ async def run_request(
             answer = route_reply(state["route"], state.get("sections", []))
             await reply(answer)
         await repo.save_message(pool, session_id, "assistant", answer)
+        return True
     except llm.LLMError:
         logger.exception("session=%s %s request: no valid LLM answer", session_id, kind)
         await _reply_failure(reply, kind, FAILURE_REPLIES[kind][0])
@@ -514,6 +552,7 @@ async def run_request(
         # Boundary: agent, DB, rendering and Slack upload errors all end here.
         logger.exception("session=%s %s request failed", session_id, kind)
         await _reply_failure(reply, kind, FAILURE_REPLIES[kind][1])
+    return False
 
 
 async def _reply_failure(reply: Reply, kind: RequestKind, text: str) -> None:

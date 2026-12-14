@@ -30,6 +30,7 @@ def fake(monkeypatch):
 
     async def fake_turn(messages, tools, **kwargs):
         state["turns"] += 1
+        state["turn_model"] = kwargs.get("model")
         state["last_messages"] = list(messages)  # a copy: the agent keeps appending
         return state["replies"].pop(0) if state["replies"] else DONE
 
@@ -155,7 +156,7 @@ def fake_answer(monkeypatch):
     calls = {}
 
     async def fake_structured_call(schema, system_prompt, user_prompt, **kwargs):
-        calls["schema"], calls["user"], calls["model"] = schema, user_prompt, kwargs["model"]
+        calls["schema"], calls["user"], calls["model"] = schema, user_prompt, kwargs.get("model")
         return calls["answer"]
 
     monkeypatch.setattr(llm, "structured_call", fake_structured_call)
@@ -179,7 +180,9 @@ async def test_question_searches_then_answers_with_verified_quotes_only(fake, fa
     result = await ask()
     assert result.answer.text.startswith("Marcus wants Q3")
     assert [q.speaker for q in result.answer.quotes] == ["Marcus"]
-    assert fake_answer["schema"] is Answer and fake_answer["model"] == "openai/gpt-oss-20b"
+    # The answer uses the main model (no override); the searches stay on the small one.
+    assert fake_answer["schema"] is Answer and fake_answer["model"] is None
+    assert fake["turn_model"] == "openai/gpt-oss-20b"
     assert "<call_excerpt>\nMarcus: We need this live by Q3" in fake_answer["user"]
     assert "<question>" in fake["last_messages"][1].content
 

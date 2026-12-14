@@ -54,8 +54,8 @@ Rule: every milestone ends with a working app, passing tests and a git commit.
 - **Accept:** "make the timeline section more detailed" → v2 DOCX; a test proves the other sections are byte-identical.
 
 ## M6: Hardening + submission (≈3h)
+- [ ] **First step (user decision, M5):** move all reply text and Block Kit builders from `slack/handlers.py` (~580 lines) into `app/slack/messages.py`, and escape `&`, `<`, `>` there, so every outgoing text is built and escaped in one place (security, README §9). Update CLAUDE.md's layout list
 - [ ] Edge cases from README §7: per-session lock, file type/size checks, different-company warning, friendly errors
-- [ ] Escape `&`, `<`, `>` in all user/LLM text the bot posts to Slack (security, README §9)
 - [ ] Reject files under ~50 words; strip `\x00` before saving (README §9)
 - [ ] README "Running locally" verified from a fresh clone
 - [ ] `docs/DECISION_DOC.md` (1–2 pages, honest about what is unfinished)
