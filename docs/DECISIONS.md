@@ -159,3 +159,10 @@ Format: date, decision, why, what we gave up.
 ### 2026-12-14: Different-company uploads stay in M6
 - **Seen live:** a Northstar Health transcript uploaded in Brightline's channel joined Brightline's session; Intake read both, kept Brightline as the client, and the bot drafted Brightline v2. The Northstar call was silently ignored (v2 contains none of it).
 - **Decision:** user's choice to keep the plan: "new upload with a draft → summary + [Regenerate]" stays in M5, the different-company warning (E10) stays in M6. Until then: one channel per client.
+
+### 2026-12-14: Prices and durations from past proposals are marked "To be confirmed"; code logs the ones that aren't
+- **Why:** in the first live draft the Writer offered "support at $2,400/month", Northgate's price, as if it were quoted for this client. The Writer's prompt now requires `[TBC: estimate based on similar past projects]` after any price, rate or duration taken from a past proposal, so it is highlighted in the DOCX.
+- **Check in code (log only):** any dollar figure in the draft that also appears in a past-proposal section the Writer was shown, in a paragraph, bullet or table cell with no `[TBC]`, is logged as a warning. Unit-tested on the $2,400 case.
+- **Measured live (2 Writer runs, Northgate's budget in the evidence):** run 1 marked the $2,400/month and every cost line; run 2 marked only the total, and the check logged 5 unmarked figures. The model follows the rule only some of the time.
+- **Also seen in run 2:** the Writer named other clients' prices ("Northgate – $54k, Cornerstone – $48.5k") despite the "never copy another client's name" rule. Another job for the Reviewer agent (future work).
+- **Gave up:** a guarantee. Making the check a validation error (retry) or having code add the marker would enforce it; not done, to keep this fix small.

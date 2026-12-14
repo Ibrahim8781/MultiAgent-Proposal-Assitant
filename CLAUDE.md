@@ -43,6 +43,8 @@ No ORM (plain SQL in repo.py/store.py), no Celery, no Redis, no extra frameworks
 ## Code conventions (every module follows the same patterns)
 - **Async** for I/O (Slack, DB, LLM). Pure logic (chunking, rendering, merging) is plain sync functions.
 - Each agent module exposes **one public function**: `async def run(<typed input>) -> <Pydantic model>`.
+  An agent that needs the database takes the pool as a second argument:
+  `async def run(<typed input>, pool: AsyncConnectionPool)` (a pool is not data, so it stays out of the model).
   Its prompt is a module-level constant in the same file. No class hierarchies for agents.
 - DB access: functions in `repo.py`/`store.py` taking an explicit connection or pool; parameterised SQL only.
 - Settings: `from app.config import settings`, never `os.environ`.

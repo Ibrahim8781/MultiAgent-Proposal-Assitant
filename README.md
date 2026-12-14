@@ -191,7 +191,7 @@ The test transcript contains deliberate contradictions. The system surfaces them
 
 | Not built | Why | Next step |
 |---|---|---|
-| Reviewer agent (fact-checks the draft) | Extra LLM calls under a tight free-tier budget | Check every number in the draft against the intake profile. Seen in testing: the Writer offered "support at $2,400/month", a price taken from a past proposal, not from this client's call |
+| Reviewer agent (fact-checks the draft) | Extra LLM calls under a tight free-tier budget | Check every number in the draft against the intake profile. Seen in testing: the Writer offered "support at $2,400/month", a price taken from a past proposal, and once named other clients' prices. Today the prompt asks for such figures to be marked "To be confirmed" and code logs the ones that aren't |
 | Automatic cross-section consistency | Scope | Today the bot *flags* which sections a budget change may affect |
 | Reading manual DOCX edits back in | Scope | Parse the re-uploaded DOCX into sections |
 | Resuming jobs after a crash | Needs a job queue | Persistent job queue |

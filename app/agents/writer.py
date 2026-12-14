@@ -44,11 +44,16 @@ Rules:
   [TBC: what must be decided]. Never silently pick one version.
 - Figures you propose (durations, prices) must be grounded in the client's own figures and the
   past proposals, and presented as estimates.
+- Any price, rate or duration you take or adapt from a past proposal, rather than from this
+  client, must be followed by [TBC: estimate based on similar past projects], in the same
+  paragraph, bullet or table cell.
 - Write for the client's decision makers: concrete, plain English, no filler.
 - Blocks: paragraph (text), bullets (items), table (rows, the first row is the header). Use a
   table when the content is naturally tabular, such as phases or line items."""
 
 TBC_PATTERN = re.compile(r"\[TBC(?::[^\]]*)?\]")
+# Dollar figures such as "$2,400", "$48,500.00" or "$50k", for the past-figure check.
+DOLLAR_PATTERN = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)\s?([kK])?")
 
 
 async def run(writer_input: WriterInput) -> Proposal:
@@ -67,6 +72,12 @@ async def run(writer_input: WriterInput) -> Proposal:
         prepared_on=date.today(),
         sections=assign_section_ids(draft.sections),
     )
+    if unmarked := unmarked_past_figures(proposal.sections, writer_input.research.proposal_chunks):
+        logger.warning(
+            "session=%s writer: figures from past proposals without [TBC]: %s",
+            writer_input.session_id,
+            "; ".join(unmarked),
+        )
     logger.info(
         "session=%s writer drafted %d sections (%d [TBC] markers): %s",
         writer_input.session_id,
@@ -90,6 +101,38 @@ def assign_section_ids(sections: list[DraftSection]) -> list[ProposalSection]:
         used.add(section_id)
         result.append(ProposalSection(id=section_id, **section.model_dump()))
     return result
+
+
+def unmarked_past_figures(
+    sections: list[ProposalSection], evidence: list[RetrievedChunk]
+) -> list[str]:
+    """Dollar figures that also appear in a past proposal the Writer saw, in a paragraph, bullet
+    or cell with no [TBC] marker. A check on the prompt rule: such a figure is an estimate from
+    another client's project, so it must be shown as "To be confirmed"."""
+    past_amounts = {amount for chunk in evidence for amount in _dollar_amounts(chunk.text)}
+    unmarked = []
+    for section in sections:
+        for text in _texts(section):
+            if TBC_PATTERN.search(text):
+                continue
+            for amount in _dollar_amounts(text) & past_amounts:
+                unmarked.append(f"${amount:,.0f} in {section.id}")
+    return unmarked
+
+
+def _dollar_amounts(text: str) -> set[float]:
+    amounts = set()
+    for number, thousands in DOLLAR_PATTERN.findall(text):
+        amounts.add(float(number.replace(",", "")) * (1000 if thousands else 1))
+    return amounts
+
+
+def _texts(section: ProposalSection) -> list[str]:
+    """Every paragraph, bullet and table cell of a section."""
+    texts: list[str] = []
+    for block in section.blocks:
+        texts += [block.text or ""] + block.items + [cell for row in block.rows for cell in row]
+    return texts
 
 
 def _format_request(writer_input: WriterInput) -> str:
