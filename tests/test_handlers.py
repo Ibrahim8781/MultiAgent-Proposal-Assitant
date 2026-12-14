@@ -1,8 +1,17 @@
 """Slack event handling: which messages the bot answers, and where it replies."""
 
+import asyncio
+
 import pytest
 
-from app.slack.handlers import Reply, classify_message, is_shared_in, request_text
+from app.slack.handlers import (
+    Reply,
+    classify_message,
+    is_shared_in,
+    one_at_a_time,
+    request_text,
+)
+from app.slack.messages import BUSY_REPLY
 
 HUMAN = {"channel": "C1", "user": "U1"}
 BOT = "UBOT"
@@ -62,3 +71,25 @@ def test_is_shared_in_public_or_private_channel():
     assert is_shared_in({"shares": {"private": {"D1": [{"ts": "1"}]}}}, "D1")
     assert not is_shared_in({"shares": {"public": {"C2": []}}}, "C1")
     assert not is_shared_in({}, "C1")
+
+
+async def test_a_second_request_in_the_channel_waits_and_is_told_so():
+    lock, posted, order = asyncio.Lock(), [], []
+
+    async def fake_say(text, blocks=None, thread_ts=None):
+        posted.append(text)
+
+    reply = Reply(fake_say, "C1")
+
+    async def request(name: str, pause: float) -> None:
+        async with one_at_a_time(lock, reply):
+            order.append(f"{name} start")
+            await asyncio.sleep(pause)
+            order.append(f"{name} end")
+
+    first = asyncio.create_task(request("first", 0.05))
+    await asyncio.sleep(0.01)
+    await request("second", 0)
+    await first
+    assert order == ["first start", "first end", "second start", "second end"]
+    assert posted == [BUSY_REPLY]

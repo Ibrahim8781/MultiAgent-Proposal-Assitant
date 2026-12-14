@@ -43,7 +43,6 @@ Rules:
 - constraints: must-haves and limits such as in-house skills, systems to keep, usability needs.
 - stakeholders: the client's people (not the consultant), with their stated roles."""
 
-CLOSING_TAG = "</transcript>"
 # Evidence kept per fact. Small on purpose: with two transcripts, Groq's answer ran out of room
 # and was cut off before the last field (seen live in M5).
 MAX_QUOTES = 1
@@ -77,9 +76,7 @@ def _cap_quotes(fact: Fact) -> None:
 def _format_transcripts(intake_input: IntakeInput) -> str:
     blocks = []
     for transcript in intake_input.transcripts:
-        # A transcript must not be able to close its own delimiter and "escape" into instructions.
-        text = transcript.text.replace(CLOSING_TAG, "</ transcript>")
-        blocks.append(f'<transcript file="{transcript.filename}">\n{text}\n{CLOSING_TAG}')
+        blocks.append(llm.fenced("transcript", transcript.text, file=transcript.filename))
     return "Extract the client profile from these transcripts.\n\n" + "\n\n".join(blocks)
 
 

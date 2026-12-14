@@ -72,7 +72,7 @@ Every delivery is a **draft** until the consultant clicks **[Approve]**. Only th
 ### Tables (PostgreSQL)
 | Table | Holds |
 |---|---|
-| `sessions` | channel ID, client name, latest client profile (JSONB), status/lock |
+| `sessions` | channel ID, client name, latest client profile (JSONB) |
 | `transcripts` | every uploaded transcript (a session can have many) |
 | `proposal_versions` | version number, sections (JSONB), status (draft/approved), change note, IDs of the chunks used |
 | `messages` | conversation history, so a follow-up like "do the same for budget" has context |
@@ -153,7 +153,7 @@ The test transcript contains deliberate contradictions. The system surfaces them
 | Slack requires a reply within 3 seconds; generation takes 1–2 minutes | Acknowledge immediately, process in the background, post progress |
 | Slack retries an event, or one upload fires two events | Deduplicate by event ID; listen to only one upload event type |
 | The bot's own DOCX upload triggers an event | Ignore messages sent by bots (prevents an infinite loop) |
-| User sends a new request while one is still running | One job per session at a time → *"Still working on your last request"* |
+| User sends a new request while one is still running | One request per channel at a time; the new one waits → *"I'm still working on the previous request in this channel; I'll start yours right after."* |
 | Upload is not a text file, is empty, or is too large | Accept `.txt`, `.md` and `.docx`; reject others with a clear message; enforce a size limit |
 | Upload is about a **different company** than the session | Warn and ask before merging (suggest a separate channel) |
 | Question or change request before any transcript exists | *"Upload a transcript first"* |

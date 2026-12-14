@@ -52,6 +52,9 @@ HELP_REPLY = (
     'I can answer questions about the call ("what did the client say about their deadline?") '
     'and change sections of the draft ("make the timeline section more detailed").'
 )
+BUSY_REPLY = (
+    "I'm still working on the previous request in this channel; I'll start yours right after."
+)
 APPROVE_FAILURE_REPLY = "Sorry, something went wrong on my side while approving. Please try again."
 APPROVE_ACTION_ID = "approve_proposal"
 REGENERATE_ACTION_ID = "regenerate_proposal"

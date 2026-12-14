@@ -58,7 +58,8 @@ Rule: every milestone ends with a working app, passing tests and a git commit.
 - [x] **First step (user decision, M5):** move all reply text and Block Kit builders from `slack/handlers.py` (~580 lines) into `app/slack/messages.py`, and escape `&`, `<`, `>` there, so every outgoing text is built and escaped in one place (security, README §9). Update CLAUDE.md's layout list
 - [ ] **Quote speaker check (found in the M5 demo):** a quote's words are verified but not who said them; live, Marcus's "Q4 is where we'd actually land" was credited to Jenny. Check the quote sits in a turn that starts with that speaker's name (Intake and question answers)
 - [ ] **Renamed items in "what changed" (found in the M5 demo):** `changes_since` matches integrations/constraints by name, so "Shipping software" (missing) re-named "ShipStation" (present) shows as "New" instead of "missing → present"
-- [ ] Edge cases from README §7: per-session lock, file type/size checks, different-company warning, friendly errors
+- [x] Code review + security review (M6 step 4): 6 review findings and 1 security finding fixed (see DECISIONS)
+- [ ] Edge cases from README §7: ~~per-session lock~~ (done in step 4), file type/size checks, different-company warning, friendly errors
 - [ ] Reject files under ~50 words; strip `\x00` before saving (README §9)
 - [x] README "Running locally" verified from a fresh clone (empty DB, no model cache): tables created, 70 sections embedded, Slack connected, health ok, 175 tests pass, eval 90%; added the missing steps (copy `.env`, where to get the keys, link to Slack setup, how to run tests)
 - [x] `docs/DECISION_DOC.md` (1–2 pages, honest about what is unfinished); update §3 if the M6 extras get built

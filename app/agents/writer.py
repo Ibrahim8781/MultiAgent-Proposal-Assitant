@@ -220,10 +220,10 @@ def _format_request(writer_input: WriterInput) -> str:
     research = writer_input.research
     parts = [
         "Write the proposal for this client.",
-        _tagged("client_profile", writer_input.profile.summary_text()),
+        llm.fenced("client_profile", writer_input.profile.summary_text()),
     ]
     parts += [_format_past_proposal(chunk) for chunk in research.proposal_chunks]
-    parts += [_tagged("call_excerpt", chunk.text) for chunk in research.transcript_chunks]
+    parts += [llm.fenced("call_excerpt", chunk.text) for chunk in research.transcript_chunks]
     return "\n\n".join(parts)
 
 
@@ -235,16 +235,16 @@ def _format_revision_request(writer_input: WriterInput, revision: RevisionReques
     ]
     parts = [
         f"Revise these sections of the proposal for {revision.current.client}.",
-        _tagged("change_request", revision.request),
+        llm.fenced("change_request", revision.request),
         *[
-            _tagged("section_to_revise", section.model_dump_json(exclude={"section_types"}))
+            llm.fenced("section_to_revise", section.model_dump_json(exclude={"section_types"}))
             for section in targets
         ],
-        _tagged("other_sections", "\n".join(others) or "(none)"),
-        _tagged("client_profile", writer_input.profile.summary_text()),
+        llm.fenced("other_sections", "\n".join(others) or "(none)"),
+        llm.fenced("client_profile", writer_input.profile.summary_text()),
     ]
     parts += [_format_past_proposal(chunk) for chunk in research.proposal_chunks]
-    parts += [_tagged("call_excerpt", chunk.text) for chunk in research.transcript_chunks]
+    parts += [llm.fenced("call_excerpt", chunk.text) for chunk in research.transcript_chunks]
     return "\n\n".join(parts)
 
 
@@ -252,9 +252,3 @@ def _format_past_proposal(chunk: RetrievedChunk) -> str:
     header = f'past_proposal client="{chunk.client}" industry="{chunk.industry}" '
     header += f'section="{chunk.heading}"'
     return f"<{header}>\n{chunk.text}\n</past_proposal>"
-
-
-def _tagged(tag: str, text: str) -> str:
-    # Text from a transcript must not be able to close its own tag and pose as instructions.
-    closing = f"</{tag}>"
-    return f"<{tag}>\n{text.replace(closing, f'</ {tag}>')}\n{closing}"

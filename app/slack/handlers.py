@@ -13,6 +13,9 @@ takes (slack_bolt/listener/asyncio_runner.py).
 import asyncio
 import logging
 import re
+from collections import defaultdict
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Literal, NamedTuple
 from uuid import UUID
@@ -102,6 +105,10 @@ def is_shared_in(file_info: dict[str, Any], channel_id: str) -> bool:
 def build_app(pool: AsyncConnectionPool) -> AsyncApp:
     app = AsyncApp(token=settings.slack_bot_token.get_secret_value())
     graph = build_graph(pool)
+    # One request at a time per channel (= session). In-process is enough: the bot runs as one
+    # process (Socket Mode). Without it, two revisions could both start from vN and the later one
+    # would silently drop the other's change.
+    locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     @app.event("message")
     async def on_message(
@@ -118,19 +125,20 @@ def build_app(pool: AsyncConnectionPool) -> AsyncApp:
             logger.info("Duplicate Slack event %s ignored", body["event_id"])
             return
         reply = Reply(say, event["channel"], event.get("thread_ts"))
-        if kind == "text":
-            text = request_text(event, context.bot_user_id)
-            await run_request(pool, graph, client, reply, "text", text)
-            return
-        saved = []
-        for slack_file in event["files"]:
-            receipt, transcript = await receive_transcript(
-                pool, client, event["channel"], slack_file
-            )
-            await reply(receipt)
-            saved += [transcript] if transcript else []
-        if saved:
-            await process_upload(pool, graph, client, reply, saved)
+        async with one_at_a_time(locks[event["channel"]], reply):
+            if kind == "text":
+                text = request_text(event, context.bot_user_id)
+                await run_request(pool, graph, client, reply, "text", text)
+                return
+            saved = []
+            for slack_file in event["files"]:
+                receipt, transcript = await receive_transcript(
+                    pool, client, event["channel"], slack_file
+                )
+                await reply(receipt)
+                saved += [transcript] if transcript else []
+            if saved:
+                await process_upload(pool, graph, client, reply, saved)
 
     @app.action(messages.APPROVE_ACTION_ID)
     async def on_approve(
@@ -158,7 +166,8 @@ def build_app(pool: AsyncConnectionPool) -> AsyncApp:
             # Boundary: the draft still gets written; only the button stays clickable.
             logger.exception("channel=%s could not replace the Regenerate button", channel_id)
         reply = Reply(say, channel_id, message.get("thread_ts"))
-        await run_request(pool, graph, client, reply, "regenerate")
+        async with one_at_a_time(locks[channel_id], reply):
+            await run_request(pool, graph, client, reply, "regenerate")
 
     @app.event("app_mention")
     async def on_mention() -> None:
@@ -169,12 +178,21 @@ def build_app(pool: AsyncConnectionPool) -> AsyncApp:
     return app
 
 
+@asynccontextmanager
+async def one_at_a_time(lock: asyncio.Lock, reply: Reply) -> AsyncIterator[None]:
+    """Wait for the channel's previous request to finish, telling the user if they must wait."""
+    if lock.locked():
+        await reply(messages.BUSY_REPLY)
+    async with lock:
+        yield
+
+
 async def receive_transcript(
     pool: AsyncConnectionPool, client: AsyncWebClient, channel_id: str, slack_file: dict[str, Any]
 ) -> tuple[str, SavedTranscript | None]:
     """Download, validate and store one uploaded transcript. Returns the reply for the user, and
     what was saved (None if nothing was)."""
-    session_id = None
+    session_id = transcript_id = None
     try:
         session_id = await repo.get_or_create_session(pool, channel_id)
         if "url_private_download" not in slack_file:
@@ -202,6 +220,9 @@ async def receive_transcript(
     except Exception:
         # Boundary: Slack, HTTP and DB errors all end here, logged with the session.
         logger.exception("session=%s failed to receive transcript", session_id)
+        if transcript_id is not None:
+            # Saved but not indexed: forget it, or the re-upload is refused as a duplicate.
+            await forget_transcripts(pool, [SavedTranscript(session_id, transcript_id, text)])
         return messages.FAILURE_REPLY, None
     logger.info("session=%s saved transcript %s (%d words)", session_id, filename, word_count)
     receipt = messages.upload_receipt(filename, files.find_company_name(text), word_count)
@@ -218,8 +239,11 @@ async def process_upload(
     """Run the upload request. If it fails, the transcripts it saved are removed: a failed upload
     does not count as received, so the duplicate check doesn't block uploading it again (seen
     live: Intake failed, the user was told to re-upload, and the re-upload was refused)."""
-    if await run_request(pool, graph, client, reply, "upload"):
-        return
+    if not await run_request(pool, graph, client, reply, "upload"):
+        await forget_transcripts(pool, saved)
+
+
+async def forget_transcripts(pool: AsyncConnectionPool, saved: list[SavedTranscript]) -> None:
     for transcript in saved:
         try:
             await ingest.remove_transcript(pool, *transcript)
@@ -275,35 +299,57 @@ async def run_request(
     step, then deliver the DOCX or answer from the route. False if it failed (the user has been
     told)."""
     session_id = None
+    state: dict[str, Any] = {}
     try:
         session_id = await repo.get_or_create_session(pool, reply.channel_id)
         if text:
             await repo.save_message(pool, session_id, "user", text)
-        request = {"session_id": session_id, "kind": kind, "text": text}
-        state = await _run_with_progress(graph, reply, request)
-        if "docx" in state:
-            answer = await _deliver(client, reply, state)
-        elif "answer" in state:
-            answer = messages.answer_message(state["answer"])
-            await reply(answer)
-        elif state["route"].kind == "transcript_update":
-            answer = messages.update_message(
-                state.get("previous_profile"), state["profile"], state["latest_version"]
-            )
-            await reply(answer, blocks=messages.regenerate_blocks(answer))
-        else:
-            answer = messages.route_reply(state["route"], state.get("sections", []))
-            await reply(answer)
+        state.update(session_id=session_id, kind=kind, text=text)
+        await _run_with_progress(graph, reply, state)
+        answer = await _respond(client, reply, state)
         await repo.save_message(pool, session_id, "assistant", answer)
         return True
     except llm.LLMError:
         logger.exception("session=%s %s request: no valid LLM answer", session_id, kind)
-        await _reply_failure(reply, kind, messages.FAILURE_REPLIES[kind][0])
+        failure = messages.FAILURE_REPLIES[kind][0]
     except Exception:
         # Boundary: agent, DB, rendering and Slack upload errors all end here.
         logger.exception("session=%s %s request failed", session_id, kind)
-        await _reply_failure(reply, kind, messages.FAILURE_REPLIES[kind][1])
+        failure = messages.FAILURE_REPLIES[kind][1]
+    await _undo_new_version(pool, state)
+    await _reply_failure(reply, kind, failure)
     return False
+
+
+async def _respond(client: AsyncWebClient, reply: Reply, state: dict[str, Any]) -> str:
+    """Deliver the DOCX or post the answer for the route. Returns the text for the history."""
+    if "docx" in state:
+        return await _deliver(client, reply, state)
+    if "answer" in state:
+        answer = messages.answer_message(state["answer"])
+        await reply(answer)
+    elif state["route"].kind == "transcript_update":
+        answer = messages.update_message(
+            state.get("previous_profile"), state["profile"], state["latest_version"]
+        )
+        await reply(answer, blocks=messages.regenerate_blocks(answer))
+    else:
+        answer = messages.route_reply(state["route"], state.get("sections", []))
+        await reply(answer)
+    return answer
+
+
+async def _undo_new_version(pool: AsyncConnectionPool, state: dict[str, Any]) -> None:
+    """A failed request leaves no version behind: one saved but never rendered or delivered
+    would become the "latest draft" the user has never seen."""
+    if "version" not in state:
+        return
+    try:
+        await repo.delete_version(pool, state["session_id"], state["version"])
+        logger.info("session=%s removed undelivered v%d", state["session_id"], state["version"])
+    except Exception:
+        # Boundary: the user is told about the failure either way.
+        logger.exception("session=%s could not remove undelivered version", state["session_id"])
 
 
 async def _reply_failure(reply: Reply, kind: RequestKind, text: str) -> None:
@@ -311,15 +357,15 @@ async def _reply_failure(reply: Reply, kind: RequestKind, text: str) -> None:
     await reply(text, blocks=messages.regenerate_blocks(text) if kind == "regenerate" else None)
 
 
-async def _run_with_progress(graph: Any, reply: Reply, request: dict[str, Any]) -> dict:
-    # "updates" mode yields only what each node returned, so start from the input.
-    state: dict[str, Any] = dict(request)
-    async for update in graph.astream(request, stream_mode="updates"):
+async def _run_with_progress(graph: Any, reply: Reply, state: dict[str, Any]) -> None:
+    """Run the graph from `state`, adding each step's output to it as it finishes (so after a
+    failure, the caller still sees what was saved)."""
+    # "updates" mode yields only what each node returned, so state starts from the input.
+    async for update in graph.astream(dict(state), stream_mode="updates"):
         for node, output in update.items():
             state.update(output)
             if message := messages.progress_message(node, state):
                 await reply(message)
-    return state
 
 
 async def _deliver(client: AsyncWebClient, reply: Reply, state: dict[str, Any]) -> str:

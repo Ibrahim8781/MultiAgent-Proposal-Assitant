@@ -7,7 +7,9 @@ services:
       POSTGRES_PASSWORD: app
       POSTGRES_DB: proposals
     ports:
-      - "5434:5432"   # 5434 on the host so it does not clash with other local Postgres instances
+      # 127.0.0.1: reachable from this computer only (the password is "app"; without this, anyone
+      # on the same network could read the transcripts). 5434 avoids clashing with a local Postgres.
+      - "127.0.0.1:5434:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

@@ -9,9 +9,17 @@ import pytest
 from app import llm
 from app.db import repo
 from app.models import Route
-from app.rag import chunking, store
-from app.slack.handlers import Reply, SavedTranscript, process_upload
-from app.slack.messages import FAILURE_REPLIES
+from app.rag import chunking, ingest, store
+from app.slack import files
+from app.slack.handlers import (
+    Reply,
+    SavedTranscript,
+    process_upload,
+    receive_transcript,
+    run_request,
+)
+from app.slack.messages import FAILURE_REPLIES, FAILURE_REPLY
+from tests.proposal_fixtures import make_proposal
 
 pytestmark = pytest.mark.db
 
@@ -88,3 +96,42 @@ async def test_successful_upload_is_kept(pool, uploaded):
     sql = "SELECT count(*) FROM transcripts WHERE session_id = %s"
     assert await count(pool, sql, saved.session_id) == 1
     assert await repo.save_transcript(pool, saved.session_id, "F2", "x.txt", TEXT, 12) is None
+
+
+async def test_failed_request_removes_the_version_it_saved(pool, uploaded):
+    """Seen in review: a version saved before rendering or delivery failed stayed as the
+    "latest draft", which the user never received."""
+    channel_id, saved = uploaded
+    reply, posted = collecting_reply(channel_id)
+    graph = FakeGraph(updates=[{"save": {"version": 1}}], error=ValueError("render failed"))
+    await repo.save_proposal_version(pool, saved.session_id, make_proposal(), [])
+
+    assert not await run_request(pool, graph, None, reply, "text", "make it shorter")
+
+    assert await repo.latest_version(pool, saved.session_id) is None
+    assert posted == [FAILURE_REPLIES["text"][1]]
+
+
+async def test_transcript_that_could_not_be_indexed_is_not_kept(pool, monkeypatch):
+    """Seen in review: indexing failed after the transcript was saved, so the re-upload was
+    refused as a duplicate."""
+    channel_id = f"CTEST{uuid.uuid4().hex[:8]}"
+
+    async def fake_download(url, token, max_bytes):
+        return TEXT.encode()
+
+    async def failing_index(*args):
+        raise RuntimeError("embedding model download timed out")
+
+    monkeypatch.setattr(files, "download_file", fake_download)
+    monkeypatch.setattr(ingest, "index_transcript", failing_index)
+    slack_file = {"id": "F9", "name": "call.txt", "size": 80, "url_private_download": "u"}
+    try:
+        receipt, saved = await receive_transcript(pool, None, channel_id, slack_file)
+        assert saved is None and receipt == FAILURE_REPLY
+        session_id = await repo.get_or_create_session(pool, channel_id)
+        again = await repo.save_transcript(pool, session_id, "F9", "call.txt", TEXT, 12)
+        assert again is not None
+    finally:
+        async with pool.connection() as conn:
+            await conn.execute("DELETE FROM sessions WHERE slack_channel_id = %s", (channel_id,))

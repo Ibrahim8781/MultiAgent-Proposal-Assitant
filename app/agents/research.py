@@ -101,7 +101,11 @@ async def run(research_input: ResearchInput, pool: AsyncConnectionPool) -> Resea
     answer)."""
     session_id, question = research_input.session_id, research_input.question
     if question:
-        system, brief, cap = QUESTION_PROMPT, _tagged("question", question), MAX_QUESTION_SEARCHES
+        system, brief, cap = (
+            QUESTION_PROMPT,
+            llm.fenced("question", question),
+            MAX_QUESTION_SEARCHES,
+        )
     elif research_input.profile is not None:
         system, brief, cap = SYSTEM_PROMPT, _format_brief(research_input.profile), MAX_SEARCHES
     else:
@@ -130,10 +134,10 @@ async def run(research_input: ResearchInput, pool: AsyncConnectionPool) -> Resea
 
 async def _answer(question: str, evidence: ResearchResult, session_id: UUID) -> ResearchResult:
     """Answer from the full text of the hits; keep only quotes that are really in the call."""
-    parts = [_tagged("question", question)]
-    parts += [_tagged("call_excerpt", chunk.text) for chunk in evidence.transcript_chunks]
+    parts = [llm.fenced("question", question)]
+    parts += [llm.fenced("call_excerpt", chunk.text) for chunk in evidence.transcript_chunks]
     parts += [
-        _tagged("past_proposal", f"{chunk.client} / {chunk.heading}\n{chunk.text}")
+        llm.fenced("past_proposal", f"{chunk.client} / {chunk.heading}\n{chunk.text}")
         for chunk in evidence.proposal_chunks
     ]
     answer = await llm.structured_call(
@@ -321,12 +325,5 @@ def describe_chunk(chunk: RetrievedChunk) -> str:
 
 
 def _format_brief(profile: ClientProfile) -> str:
-    return (
-        f"Find evidence for this proposal.\n\n{_tagged('client_profile', profile.summary_text())}"
-    )
-
-
-def _tagged(tag: str, text: str) -> str:
-    # Text from a transcript must not be able to close its own tag and pose as instructions.
-    closing = f"</{tag}>"
-    return f"<{tag}>\n{text.replace(closing, f'</ {tag}>')}\n{closing}"
+    profile_text = llm.fenced("client_profile", profile.summary_text())
+    return f"Find evidence for this proposal.\n\n{profile_text}"

@@ -9,10 +9,12 @@ CREATE TABLE IF NOT EXISTS sessions (
     slack_channel_id text NOT NULL UNIQUE,
     client_name      text,
     client_profile   jsonb,
-    locked_at        timestamptz,          -- per-session job lock; stale after a timeout
     created_at       timestamptz NOT NULL DEFAULT now(),
     updated_at       timestamptz NOT NULL DEFAULT now()
 );
+-- The per-session lock is an in-process asyncio.Lock (one process; see DECISIONS.md), so the
+-- planned lock column was never used. Dropped from databases created before M6.
+ALTER TABLE sessions DROP COLUMN IF EXISTS locked_at;
 
 CREATE TABLE IF NOT EXISTS transcripts (
     id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),

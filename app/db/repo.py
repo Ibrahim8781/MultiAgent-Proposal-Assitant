@@ -277,3 +277,11 @@ async def backfill_transcript_fingerprints(pool: AsyncConnectionPool) -> tuple[i
 async def delete_transcript(pool: AsyncConnectionPool, transcript_id: UUID) -> None:
     async with pool.connection() as conn:
         await conn.execute("DELETE FROM transcripts WHERE id = %s", (transcript_id,))
+
+
+async def delete_version(pool: AsyncConnectionPool, session_id: UUID, version: int) -> None:
+    async with pool.connection() as conn:
+        await conn.execute(
+            "DELETE FROM proposal_versions WHERE session_id = %s AND version = %s",
+            (session_id, version),
+        )

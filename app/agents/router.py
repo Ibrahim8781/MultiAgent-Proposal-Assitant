@@ -87,12 +87,7 @@ def _format_request(router_input: RouterInput) -> str:
     sections = "\n".join(f"{s.id}: {s.title}" for s in router_input.sections) or "(no draft yet)"
     history = "\n".join(router_input.recent_messages) or "(none)"
     return (
-        f"<sections>\n{sections}\n</sections>\n\n"
-        f"<recent_messages>\n{_defuse(history, 'recent_messages')}\n</recent_messages>\n\n"
-        f"<message>\n{_defuse(router_input.text, 'message')}\n</message>"
+        f"{llm.fenced('sections', sections)}\n\n"
+        f"{llm.fenced('recent_messages', history)}\n\n"
+        f"{llm.fenced('message', router_input.text)}"
     )
-
-
-def _defuse(text: str, tag: str) -> str:
-    # Text must not be able to close its own tag and pose as instructions.
-    return text.replace(f"</{tag}>", f"</ {tag}>")

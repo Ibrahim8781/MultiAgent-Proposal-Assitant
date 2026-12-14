@@ -8,6 +8,7 @@ JSON (400 json_validate_failed), the same request goes to Gemini.
 """
 
 import logging
+import re
 from collections.abc import Callable
 from typing import Any, TypeVar
 from uuid import UUID
@@ -167,3 +168,19 @@ def _gemini() -> ChatGoogleGenerativeAI:
     return ChatGoogleGenerativeAI(
         model=settings.llm_fallback_model, api_key=settings.gemini_api_key, max_retries=2
     )
+
+
+ATTRIBUTE_UNSAFE = re.compile(r'["<>\r\n]')
+
+
+def fenced(tag: str, text: str, **attributes: str) -> str:
+    """Untrusted text (a transcript, a user message, evidence) inside <tag>…</tag>, for a prompt.
+    A closing tag of the same name inside the text, in any case or spacing (`</TRANSCRIPT >`), is
+    escaped, so the text can't end its own fence and pose as instructions. Attribute values (a
+    filename) lose quotes, angle brackets and line breaks for the same reason."""
+    closing = re.compile(rf"<\s*/\s*{re.escape(tag)}\s*>", re.IGNORECASE)
+    safe_text = closing.sub(f"&lt;/{tag}&gt;", text)
+    attrs = "".join(
+        f' {name}="{ATTRIBUTE_UNSAFE.sub("", value)}"' for name, value in attributes.items()
+    )
+    return f"<{tag}{attrs}>\n{safe_text}\n</{tag}>"
