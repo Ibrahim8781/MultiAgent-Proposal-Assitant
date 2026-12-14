@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await repo.apply_schema(settings.database_url)
     pool = await repo.open_pool(settings.database_url)
+    await repo.backfill_transcript_fingerprints(pool)
     # Before Slack connects, so the knowledge base is ready for the first request. A failure
     # here stops startup on purpose: without it the bot cannot write proposals.
     await ingest.ingest_proposals(pool, settings.proposals_dir)

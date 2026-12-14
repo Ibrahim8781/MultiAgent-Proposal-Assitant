@@ -243,6 +243,10 @@ uv run python -m scripts.eval_retrieval   # optional: retrieval hit rate
 curl http://127.0.0.1:8000/health   # {"status":"ok","database":true}
 ```
 
+**Sample transcripts** (in `data/sample/`, for testing):
+- `client_transcript.txt`: the discovery call provided with the assessment (Brightline Retail Group).
+- `client_followup.txt`: **a fictional follow-up call written for testing, not real client data.** Upload it in the same channel after the first draft: it resolves the budget, the timeline and the shipping software, so the bot shows what changed and offers [Regenerate proposal].
+
 ---
 
 ## 11. Build status

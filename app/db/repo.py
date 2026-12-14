@@ -238,3 +238,37 @@ async def latest_approved_version(pool: AsyncConnectionPool, session_id: UUID) -
         )
         row = await cursor.fetchone()
         return row[0] if row else None
+
+
+async def backfill_transcript_fingerprints(pool: AsyncConnectionPool) -> tuple[int, int]:
+    """Fill in content_hash for transcripts saved before fingerprints existed, so the duplicate
+    check covers them too. Runs at startup; does nothing once every row has one. A row whose text
+    is already fingerprinted in its session (an old duplicate upload) is left empty, because the
+    unique index allows one copy. Returns (filled, left as duplicates)."""
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "SELECT id, session_id, text FROM transcripts WHERE content_hash IS NULL "
+            "ORDER BY created_at"
+        )
+        rows = await cursor.fetchall()
+        filled = 0
+        for transcript_id, session_id, text in rows:
+            update = await conn.execute(
+                "UPDATE transcripts SET content_hash = %(hash)s WHERE id = %(id)s "
+                "AND NOT EXISTS (SELECT 1 FROM transcripts WHERE session_id = %(session_id)s "
+                "AND content_hash = %(hash)s)",
+                {
+                    "hash": transcript_fingerprint(text),
+                    "id": transcript_id,
+                    "session_id": session_id,
+                },
+            )
+            filled += update.rowcount
+    duplicates = len(rows) - filled
+    if rows:
+        logger.info(
+            "Transcript fingerprints filled: %d; old duplicate uploads left without one: %d",
+            filled,
+            duplicates,
+        )
+    return filled, duplicates

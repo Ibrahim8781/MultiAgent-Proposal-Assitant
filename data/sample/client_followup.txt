@@ -1,0 +1,38 @@
+CLIENT FOLLOW-UP CALL TRANSCRIPT
+Company: Brightline Retail Group
+Date: May 21, 2026
+Participants: Sarah Okafor (Consultant), Marcus Webb (CEO, Brightline), Jenny Tran (Operations Manager, Brightline), Priya Shah (Finance Director, Brightline)
+
+---
+
+Sarah: Thanks for jumping back on, everyone. Last week we left a few things open, so I wanted to close those before I finalise the proposal. Priya, good to meet you.
+
+Priya: Likewise. Marcus asked me to join because the budget question landed on my desk.
+
+Marcus: Right. So on budget: I went back to the board on Monday. They confirmed a hundred and twenty thousand as the ceiling for this project. Fifty is still the first phase, and the rest is there if the first phase works.
+
+Priya: To be precise, fifty thousand is approved for phase one now, and up to seventy thousand more is released for phase two once phase one is signed off. I'd like the proposal to show those two numbers separately.
+
+Sarah: That's very clear, thank you. And the timeline?
+
+Jenny: We talked it through with Raj. Q4 is the date we're committing to. If phase one goes well we'd love to be live earlier, but nobody should plan around Q3.
+
+Marcus: Agreed. Q4, end of November at the latest, so we're stable before Atlanta opens.
+
+Sarah: Understood. Last time the shipping software was still undecided. Any news there?
+
+Jenny: Yes, we picked ShipStation last week. We're rolling it out in Dallas first, so the new system needs to connect to ShipStation as well as QuickBooks and Shopify.
+
+Sarah: Good to know. Is Raj able to help during the build?
+
+Marcus: He can give about ten hours a week. Mostly to explain the current system and the data, not to build.
+
+Sarah: Perfect. And Seattle, is that still a "probably"?
+
+Marcus: Still a probably. Atlanta is certain, Seattle we'll decide in the autumn.
+
+Sarah: Great. I'll update the proposal and send it over this week.
+
+---
+
+END OF TRANSCRIPT

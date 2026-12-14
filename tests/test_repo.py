@@ -162,3 +162,38 @@ async def test_only_the_latest_draft_can_be_approved(pool):
         assert await repo.latest_approved_version(pool, session_id) == 2
     finally:
         await delete_rows(pool, "DELETE FROM sessions WHERE slack_channel_id = %s", channel_id)
+
+
+async def test_backfill_fingerprints_old_rows_and_leaves_old_duplicates_empty(pool):
+    channel_id = f"CTEST{uuid.uuid4().hex[:8]}"
+    try:
+        session_id = await repo.get_or_create_session(pool, channel_id)
+        async with pool.connection() as conn:
+            # Rows as saved before fingerprints existed: the same call twice, and another call.
+            for file_id, text in (
+                ("F1", "Marcus: a b"),
+                ("F2", "Marcus:  a b"),
+                ("F3", "Jenny: c"),
+            ):
+                await conn.execute(
+                    "INSERT INTO transcripts (session_id, slack_file_id, filename, text, "
+                    "word_count) VALUES (%s, %s, 'call.txt', %s, 2)",
+                    (session_id, file_id, text),
+                )
+        filled, duplicates = await repo.backfill_transcript_fingerprints(pool)
+        assert filled >= 2 and duplicates >= 1  # other dev rows may be counted too
+        async with pool.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT slack_file_id, content_hash IS NOT NULL FROM transcripts "
+                "WHERE session_id = %s ORDER BY slack_file_id",
+                (session_id,),
+            )
+            has_hash = dict(await cursor.fetchall())
+        # Exactly one copy of the duplicated call keeps a fingerprint (which one doesn't matter:
+        # rows inserted in one transaction share created_at).
+        assert has_hash["F1"] != has_hash["F2"] and has_hash["F3"]
+        # Now an upload of the same call is caught.
+        assert await repo.save_transcript(pool, session_id, "F4", "x.txt", "Marcus: a b", 2) is None
+        assert await repo.backfill_transcript_fingerprints(pool) == (0, duplicates)
+    finally:
+        await delete_rows(pool, "DELETE FROM sessions WHERE slack_channel_id = %s", channel_id)
