@@ -246,7 +246,7 @@ Checked from a fresh clone on an empty database (Windows 10): about 15 minutes, 
 4. **Check it:** `curl http://127.0.0.1:8000/health` returns `{"status":"ok","database":true}`. In Slack, invite the bot to a channel (`/invite @Proposal Assistant`) and upload `data/sample/client_transcript.txt`; the proposal arrives in about 30 seconds.
 5. **Optional:**
    ```bash
-   uv run pytest                            # 175 tests, ~10 s; needs the database running; no LLM calls
+   uv run pytest                            # 217 tests, ~8 s; needs the database running; no LLM calls
    uv run pytest -m llm                     # the few tests that call the real LLM (spend tokens)
    uv run python -m scripts.eval_retrieval  # retrieval quality: hit rate@4 90%, MRR 0.73
    ```
