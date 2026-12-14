@@ -36,7 +36,7 @@ Lead with the "what" and "why"; put technical details last and keep them brief.
 
 ## Allowed libraries (already installed; nothing else without asking)
 fastapi, uvicorn, slack-bolt (+ aiohttp for async Socket Mode), langgraph, langchain-groq,
-langchain-google-genai, psycopg (+ pool), pgvector, fastembed, python-docx, pydantic,
+langchain-google-genai, psycopg (+ pool), pgvector, fastembed, numpy (embedding vectors), python-docx, pydantic,
 pydantic-settings, plus the standard library. Dev: pytest, pytest-asyncio, ruff.
 No ORM (plain SQL in repo.py/store.py), no Celery, no Redis, no extra frameworks.
 
