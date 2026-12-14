@@ -35,20 +35,29 @@ async def test_get_or_create_session_is_idempotent(pool):
         await delete_rows(pool, "DELETE FROM sessions WHERE slack_channel_id = %s", channel_id)
 
 
-async def test_save_transcript_same_file_keeps_one_row(pool):
+async def test_save_transcript_skips_the_same_file_or_the_same_text(pool):
     channel_id = f"CTEST{uuid.uuid4().hex[:8]}"
     try:
         session_id = await repo.get_or_create_session(pool, channel_id)
-        first = await repo.save_transcript(pool, session_id, "F1", "call.txt", "a b c", 3)
-        second = await repo.save_transcript(pool, session_id, "F1", "call.txt", "a b c d", 4)
-        assert first == second
-        async with pool.connection() as conn:
-            cursor = await conn.execute(
-                "SELECT text, word_count FROM transcripts WHERE session_id = %s", (session_id,)
-            )
-            assert await cursor.fetchall() == [("a b c d", 4)]
+        first = await repo.save_transcript(pool, session_id, "F1", "call.txt", "Marcus: a b c", 4)
+        assert first is not None
+        # The same Slack file again, or the same text in a new file (other line breaks too).
+        assert await repo.save_transcript(pool, session_id, "F1", "call.txt", "other", 1) is None
+        same_text = "Marcus:  a\nb c\n"
+        assert await repo.save_transcript(pool, session_id, "F2", "copy.txt", same_text, 4) is None
+        # New text is a new transcript.
+        assert await repo.save_transcript(pool, session_id, "F3", "two.txt", "Jenny: d", 2)
+        assert [t.filename for t in await repo.list_transcripts(pool, session_id)] == [
+            "call.txt",
+            "two.txt",
+        ]
+        # Another session may hold the same call.
+        other_channel = f"{channel_id}-2"
+        other = await repo.get_or_create_session(pool, other_channel)
+        assert await repo.save_transcript(pool, other, "F1", "call.txt", "Marcus: a b c", 4)
+        await delete_rows(pool, "DELETE FROM sessions WHERE slack_channel_id = %s", other_channel)
     finally:
-        # ON DELETE CASCADE removes the transcript too.
+        # ON DELETE CASCADE removes the transcripts too.
         await delete_rows(pool, "DELETE FROM sessions WHERE slack_channel_id = %s", channel_id)
 
 

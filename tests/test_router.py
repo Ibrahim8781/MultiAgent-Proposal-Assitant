@@ -39,8 +39,12 @@ def fake_llm(monkeypatch):
     return calls
 
 
-async def test_upload_is_routed_by_code(fake_llm):
-    assert await router.run(router_input(kind="upload", text="")) == Route(kind="new_proposal")
+async def test_uploads_and_regenerate_are_routed_by_code(fake_llm):
+    first = router_input(kind="upload", text="", sections=[])
+    assert await router.run(first) == Route(kind="new_proposal")
+    # A draft exists: never overwrite it, only update the client facts.
+    assert await router.run(router_input(kind="upload", text="")) == Route(kind="transcript_update")
+    assert await router.run(router_input(kind="regenerate", text="")) == Route(kind="regenerate")
     assert "user" not in fake_llm  # no LLM call
 
 

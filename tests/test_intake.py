@@ -10,6 +10,7 @@ from app.models import (
     IntakeInput,
     NamedFact,
     Quote,
+    Stakeholder,
     TranscriptText,
     normalise_for_quotes,
 )
@@ -138,3 +139,30 @@ async def test_sample_transcript_flags_budget_timeline_and_shipping():
     shipping = [i for i in profile.integrations if "shipping" in i.name.lower()]
     assert shipping and shipping[0].status == "missing"
     assert profile.industries[0] == "retail"
+
+
+def test_changes_since_reports_new_topics_status_changes_and_people_only():
+    shipping_missing = NamedFact(
+        name="Shipping software", value=None, status="missing", quotes=[], note=None
+    )
+    before = make_profile(
+        budget=fact("conflicting", "$50k vs $120k"),
+        integrations=[shipping_missing],
+        stakeholders=[Stakeholder(name="Marcus", role="CEO")],
+    )
+    after = make_profile(
+        budget=fact("present", "$120k approved"),
+        goals=fact(value="Reworded goals"),  # same status, new words: not a change
+        integrations=[
+            shipping_missing.model_copy(update={"status": "present", "value": "ShipStation"}),
+            NamedFact(name="Shopify", value="Online store", status="present", quotes=[], note=None),
+        ],
+        stakeholders=[Stakeholder(name="Marcus", role="CEO"), Stakeholder(name="Raj", role=None)],
+    )
+    assert after.changes_since(before) == [
+        "Budget: conflicting → present: $120k approved",
+        "Shipping software: missing → present: ShipStation",
+        "New: Shopify (present): Online store",
+        "New people: Raj",
+    ]
+    assert after.changes_since(after) == []

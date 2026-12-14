@@ -25,6 +25,13 @@ CREATE TABLE IF NOT EXISTS transcripts (
     UNIQUE (session_id, slack_file_id)
 );
 
+-- SHA-256 of the text (whitespace collapsed): the same call uploaded twice is stored once per
+-- session. Added after M4, so it is an idempotent ALTER; rows saved before it have NULL (and
+-- NULLs never clash in a unique index).
+ALTER TABLE transcripts ADD COLUMN IF NOT EXISTS content_hash text;
+CREATE UNIQUE INDEX IF NOT EXISTS transcripts_session_content_idx
+    ON transcripts (session_id, content_hash);
+
 CREATE TABLE IF NOT EXISTS proposal_versions (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     session_id  uuid NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,

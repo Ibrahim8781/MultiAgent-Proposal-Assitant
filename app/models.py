@@ -194,6 +194,23 @@ class ClientProfile(BaseModel):
             )
         return questions
 
+    def changes_since(self, previous: "ClientProfile") -> list[str]:
+        """What a new transcript changed: new topics, status changes and new people. A value
+        reworded under the same status is not reported: every Intake run words values a little
+        differently, so comparing text would report changes that aren't there."""
+        before = dict(previous.facts())
+        changes = []
+        for topic, fact in self.facts():
+            value = fact.value or "not stated"
+            if topic not in before:
+                changes.append(f"New: {topic} ({fact.status}): {value}")
+            elif before[topic].status != fact.status:
+                changes.append(f"{topic}: {before[topic].status} → {fact.status}: {value}")
+        known_people = {person.name for person in previous.stakeholders}
+        if new_people := [p.name for p in self.stakeholders if p.name not in known_people]:
+            changes.append(f"New people: {', '.join(new_people)}")
+        return changes
+
 
 NO_QUOTE_NOTE = "no supporting quote found in the transcript"
 
@@ -429,9 +446,11 @@ class StoredVersion(BaseModel):
 
 # --- Router: what the user wants ---------------------------------------------------------------
 
-RequestKind = Literal["upload", "text"]
+RequestKind = Literal["upload", "text", "regenerate"]
 RouteKind = Literal[
-    "new_proposal",  # a transcript was uploaded: draft a proposal
+    "new_proposal",  # a transcript was uploaded and there is no draft yet: draft one
+    "transcript_update",  # a transcript was added to a session with a draft: summarise, offer
+    "regenerate",  # [Regenerate proposal] clicked: a new draft from the stored client facts
     "question",  # answer from the call and past proposals
     "change_request",  # revise the named sections of the latest draft
     "clarify",  # a change request, but which section is unclear: ask

@@ -108,6 +108,7 @@ async def test_upload_runs_every_proposal_step_in_order(fakes):
     assert nodes == ["router", "intake", "research", "writer", "save", "render"]
     assert calls == [
         "router",
+        "load profile",
         "load transcripts",
         "intake",
         "save profile",
@@ -154,3 +155,21 @@ async def test_question_is_answered_by_research_without_a_new_version(fakes):
     assert nodes == ["router", "answer"]
     assert calls == ["router", "research question: What did the client say about the deadline?"]
     assert final["answer"].text == "Q3" and "version" not in final
+
+
+async def test_transcript_update_stops_after_intake(fakes):
+    calls, route, _ = fakes
+    route["value"] = Route(kind="transcript_update")
+    nodes, final = await run_graph("upload")
+    assert nodes == ["router", "intake"]
+    assert calls == ["router", "load profile", "load transcripts", "intake", "save profile"]
+    assert final["previous_profile"] is not None and "version" not in final
+
+
+async def test_regenerate_uses_the_stored_profile_without_intake(fakes):
+    calls, route, _ = fakes
+    route["value"] = Route(kind="regenerate")
+    nodes, final = await run_graph("regenerate")
+    assert nodes == ["router", "research", "writer", "save", "render"]
+    assert calls == ["router", "load profile", "research", "writer", "save version (note: None)"]
+    assert final["profile"] is not None

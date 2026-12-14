@@ -1,11 +1,14 @@
 """LangGraph wiring: one graph run per request, state kept in Postgres (no checkpointer).
 
-    router ─ new_proposal ───► intake -> research -> writer ─┬─► save -> render
-           ├ change_request ─► revise ───────────────────────┘
-           ├ question ───────► answer (Research in question mode) ─► END
-           └ anything else ──► END (the Slack handler replies from the route)
+    router ─ new_proposal ──────► intake -> research -> writer ─┬─► save -> render
+           ├ regenerate ────────────────► research ─┘          │
+           ├ change_request ────► revise ──────────────────────┘
+           ├ transcript_update ─► intake ─► END (summary + [Regenerate proposal])
+           ├ question ──────────► answer (Research in question mode) ─► END
+           └ anything else ─────► END (the Slack handler replies from the route)
 
-A revision reuses the evidence saved with the version it changes (no new searches).
+A revision reuses the evidence saved with the version it changes (no new searches). Regenerate
+uses the client facts already stored (no new Intake call).
 
 Each node loads what it needs and returns only the state keys it adds. Nodes close over the
 database pool, so the state holds plain data only.
@@ -52,6 +55,8 @@ class RunState(TypedDict, total=False):
     text: str
     route: Route
     sections: list[SectionRef]
+    latest_version: int | None  # the newest version when the request arrived
+    previous_profile: ClientProfile | None  # the client facts before a new transcript
     profile: ClientProfile
     research: ResearchResult
     previous: StoredVersion  # the version a revision starts from
@@ -84,10 +89,15 @@ def build_graph(pool: AsyncConnectionPool) -> Any:
             # The newest message is the request itself (already saved): leave it out.
             recent_messages=(await repo.recent_messages(pool, session_id, ROUTER_HISTORY + 1))[:-1],
         )
-        return {"route": await router.run(router_input), "sections": sections}
+        return {
+            "route": await router.run(router_input),
+            "sections": sections,
+            "latest_version": latest.version if latest else None,
+        }
 
     async def intake_node(state: RunState) -> RunState:
         session_id = state["session_id"]
+        previous = await repo.load_client_profile(pool, session_id)
         transcripts = await repo.list_transcripts(pool, session_id)
         profile = await intake.run(IntakeInput(session_id=session_id, transcripts=transcripts))
         await repo.save_client_profile(pool, session_id, profile)
@@ -96,11 +106,15 @@ def build_graph(pool: AsyncConnectionPool) -> Any:
             session_id,
             len(profile.open_questions()),
         )
-        return {"profile": profile}
+        return {"profile": profile, "previous_profile": previous}
 
     async def research_node(state: RunState) -> RunState:
-        research_input = ResearchInput(session_id=state["session_id"], profile=state["profile"])
-        return {"research": await research.run(research_input, pool)}
+        # Regenerate starts here, without Intake: use the stored client facts.
+        profile = state.get("profile") or await repo.load_client_profile(pool, state["session_id"])
+        if profile is None:
+            raise RuntimeError("no client profile to research for")
+        research_input = ResearchInput(session_id=state["session_id"], profile=profile)
+        return {"research": await research.run(research_input, pool), "profile": profile}
 
     async def writer_node(state: RunState) -> RunState:
         writer_input = WriterInput(
@@ -158,8 +172,10 @@ def build_graph(pool: AsyncConnectionPool) -> Any:
     graph.add_node("save", save_node)
     graph.add_node("render", render_node)
     graph.add_edge(START, "router")
-    graph.add_conditional_edges("router", next_after_router, ["intake", "revise", "answer", END])
-    graph.add_edge("intake", "research")
+    graph.add_conditional_edges(
+        "router", next_after_router, ["intake", "research", "revise", "answer", END]
+    )
+    graph.add_conditional_edges("intake", next_after_intake, ["research", END])
     graph.add_edge("research", "writer")
     graph.add_edge("writer", "save")
     graph.add_edge("revise", "save")
@@ -171,13 +187,20 @@ def build_graph(pool: AsyncConnectionPool) -> Any:
 
 def next_after_router(state: RunState) -> str:
     kind = state["route"].kind
-    if kind == "new_proposal":
+    if kind in ("new_proposal", "transcript_update"):
         return "intake"
+    if kind == "regenerate":
+        return "research"
     if kind == "change_request":
         return "revise"
     if kind == "question":
         return "answer"
     return END
+
+
+def next_after_intake(state: RunState) -> str:
+    # A new transcript in a session with a draft: stop here; the user decides about a new draft.
+    return END if state["route"].kind == "transcript_update" else "research"
 
 
 def _writer_output(result: WriterResult) -> RunState:

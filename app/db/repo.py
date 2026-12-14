@@ -2,6 +2,7 @@
 write SQL directly.
 """
 
+import hashlib
 import logging
 from pathlib import Path
 from typing import Literal
@@ -81,19 +82,24 @@ async def save_transcript(
     filename: str,
     text: str,
     word_count: int,
-) -> UUID:
-    """Store a transcript. Saving the same Slack file twice in a session keeps one row."""
+) -> UUID | None:
+    """Store a transcript and return its ID, or None if the session already has it: the same
+    Slack file, or the same text uploaded again (compared by SHA-256). One statement, so two
+    uploads at the same moment cannot both be saved."""
     async with pool.connection() as conn:
         cursor = await conn.execute(
-            "INSERT INTO transcripts (session_id, slack_file_id, filename, text, word_count) "
-            "VALUES (%s, %s, %s, %s, %s) "
-            "ON CONFLICT (session_id, slack_file_id) DO UPDATE SET text = EXCLUDED.text, "
-            "word_count = EXCLUDED.word_count RETURNING id",
-            (session_id, slack_file_id, filename, text, word_count),
+            "INSERT INTO transcripts "
+            "(session_id, slack_file_id, filename, text, word_count, content_hash) "
+            "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id",
+            (session_id, slack_file_id, filename, text, word_count, transcript_fingerprint(text)),
         )
         row = await cursor.fetchone()
-        assert row is not None
-        return row[0]
+        return row[0] if row else None
+
+
+def transcript_fingerprint(text: str) -> str:
+    """Whitespace is collapsed first, so a re-export with different line breaks still matches."""
+    return hashlib.sha256(" ".join(text.split()).encode("utf-8")).hexdigest()
 
 
 async def list_transcripts(pool: AsyncConnectionPool, session_id: UUID) -> list[TranscriptText]:

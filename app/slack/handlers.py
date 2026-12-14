@@ -19,6 +19,7 @@ from uuid import UUID
 
 from psycopg_pool import AsyncConnectionPool
 from slack_bolt.async_app import AsyncAck, AsyncApp, AsyncBoltContext, AsyncSay
+from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 
 from app import llm
@@ -56,7 +57,13 @@ FAILURE_REPLIES: dict[RequestKind, tuple[str, str]] = {
         "again in a few minutes.",
         "Sorry, something went wrong on my side. Please try again.",
     ),
+    "regenerate": (
+        "Sorry, I couldn't write the new draft right now (the AI service is busy or "
+        "unavailable). Try again in a few minutes.",
+        "Sorry, something went wrong on my side while writing the new draft. Please try again.",
+    ),
 }
+DUPLICATE_REPLY = "I already have this transcript (`{filename}`), so I didn't add it again."
 NO_TRANSCRIPT_REPLY = (
     "Upload a discovery-call transcript (.txt, .md or .docx) in this channel first. Then I can "
     "write a proposal, answer questions about the call and change the draft."
@@ -70,6 +77,7 @@ HELP_REPLY = (
 )
 APPROVE_FAILURE_REPLY = "Sorry, something went wrong on my side while approving. Please try again."
 APPROVE_ACTION_ID = "approve_proposal"
+REGENERATE_ACTION_ID = "regenerate_proposal"
 # Slack shows an uploaded file a moment after the upload call returns; wait up to 5 s for it.
 SHARE_CHECK_SECONDS = 0.5
 SHARE_CHECKS = 10
@@ -170,19 +178,25 @@ def research_summary(research: ResearchResult) -> str:
     )
 
 
-def progress_message(node: str, output: dict[str, Any]) -> str | None:
-    """What to post when a graph step finishes (None: nothing to say)."""
-    if node == "router" and output["route"].kind == "new_proposal":
-        return "Reading the call for client facts…"
-    if node == "router" and output["route"].kind == "change_request":
-        titles = section_titles(output["sections"], output["route"].section_ids)
-        return f"Revising {titles}…"
-    if node == "router" and output["route"].kind == "question":
-        return "Searching the call…"
-    if node == "intake":
-        return f"{intake_summary(output['profile'])}\nSearching past proposals…"
+ROUTE_PROGRESS = {
+    "new_proposal": "Reading the call for client facts…",
+    "transcript_update": "Reading all the calls again for client facts…",
+    "regenerate": "Writing a new draft from the client facts. Searching past proposals…",
+    "question": "Searching the call…",
+}
+
+
+def progress_message(node: str, state: dict[str, Any]) -> str | None:
+    """What to post when a graph step finishes, given the state so far (None: nothing to say)."""
+    route = state["route"]
+    if node == "router" and route.kind == "change_request":
+        return f"Revising {section_titles(state['sections'], route.section_ids)}…"
+    if node == "router":
+        return ROUTE_PROGRESS.get(route.kind)
+    if node == "intake" and route.kind == "new_proposal":
+        return f"{intake_summary(state['profile'])}\nSearching past proposals…"
     if node == "research":
-        return f"{research_summary(output['research'])}\nWriting the proposal…"
+        return f"{research_summary(state['research'])}\nWriting the proposal…"
     return None
 
 
@@ -257,12 +271,40 @@ def approval_reply(clicked: int, approved: bool, latest: StoredVersion | None) -
     return f"v{clicked} is already approved."
 
 
-def approved_blocks(message: dict[str, Any], version: int, user_id: str) -> list[dict[str, Any]]:
-    """The review message after approval: the [Approve] button becomes a note, so it can't be
-    clicked again."""
+def buttons_replaced(message: dict[str, Any], note: str) -> list[dict[str, Any]]:
+    """A message's blocks with its buttons replaced by a note, so they can't be clicked twice."""
     kept = [block for block in message.get("blocks", []) if block.get("type") != "actions"]
-    note = f":white_check_mark: v{version} approved by <@{user_id}>"
     return kept + [{"type": "context", "elements": [{"type": "mrkdwn", "text": note}]}]
+
+
+def update_message(previous: ClientProfile | None, profile: ClientProfile, version: int) -> str:
+    """After a transcript is added to a session with a draft: what changed, and the choice."""
+    lines = [f"*Client facts updated from all transcripts.* Draft v{version} is unchanged."]
+    changes = profile.changes_since(previous) if previous else []
+    lines += ["What changed:", *(f"• {change}" for change in changes)] if changes else []
+    lines += [] if changes else ["No change in the client facts."]
+    count = f"Open questions: {len(profile.open_questions())}"
+    if previous is not None:
+        count += f" (was {len(previous.open_questions())})"
+    lines.append(f"{count}. Regenerate the proposal to use the new information.")
+    text = "\n".join(escape_slack(line) for line in lines)
+    return text if len(text) <= MAX_BLOCK_TEXT else text[:MAX_BLOCK_TEXT] + "…"
+
+
+def regenerate_blocks(text: str) -> list[dict[str, Any]]:
+    return [
+        {"type": "section", "text": {"type": "mrkdwn", "text": text}},
+        {
+            "type": "actions",
+            "elements": [
+                {
+                    "type": "button",
+                    "text": {"type": "plain_text", "text": "Regenerate proposal"},
+                    "action_id": REGENERATE_ACTION_ID,
+                }
+            ],
+        },
+    ]
 
 
 def section_titles(sections: list[SectionRef], section_ids: list[str]) -> str:
@@ -335,6 +377,27 @@ def build_app(pool: AsyncConnectionPool) -> AsyncApp:
         await ack()
         await approve(pool, client, say, body)
 
+    @app.action(REGENERATE_ACTION_ID)
+    async def on_regenerate(
+        ack: AsyncAck, body: dict[str, Any], say: AsyncSay, client: AsyncWebClient
+    ) -> None:
+        await ack()
+        channel_id, message = body["channel"]["id"], body.get("message", {})
+        note = f"Regenerating, requested by <@{body['user']['id']}>…"
+        try:
+            # First, so a double click can't start two drafts.
+            await client.chat_update(
+                channel=channel_id,
+                ts=message["ts"],
+                text=note,
+                blocks=buttons_replaced(message, note),
+            )
+        except (KeyError, SlackApiError):
+            # Boundary: the draft still gets written; only the button stays clickable.
+            logger.exception("channel=%s could not replace the Regenerate button", channel_id)
+        reply = Reply(say, channel_id, message.get("thread_ts"))
+        await run_request(pool, graph, client, reply, "regenerate")
+
     @app.event("app_mention")
     async def on_mention() -> None:
         # A mention also arrives as a message event, which handles it; this only stops Bolt
@@ -367,6 +430,9 @@ async def receive_transcript(
         transcript_id = await repo.save_transcript(
             pool, session_id, slack_file["id"], filename, text, word_count
         )
+        if transcript_id is None:
+            logger.info("session=%s duplicate transcript %s skipped", session_id, filename)
+            return DUPLICATE_REPLY.format(filename=escape_slack(filename)), None
         await ingest.index_transcript(pool, session_id, transcript_id, text)
     except files.UploadRejected as rejection:
         logger.info("session=%s upload rejected: %s", session_id, rejection)
@@ -397,7 +463,9 @@ async def approve(
                 channel=channel_id,
                 ts=message["ts"],
                 text=answer,
-                blocks=approved_blocks(message, version, body["user"]["id"]),
+                blocks=buttons_replaced(
+                    message, f":white_check_mark: v{version} approved by <@{body['user']['id']}>"
+                ),
             )
         await reply(answer)
         await repo.save_message(pool, session_id, "assistant", answer)
@@ -430,17 +498,27 @@ async def run_request(
         elif "answer" in state:
             answer = answer_message(state["answer"])
             await reply(answer)
+        elif state["route"].kind == "transcript_update":
+            answer = update_message(
+                state.get("previous_profile"), state["profile"], state["latest_version"]
+            )
+            await reply(answer, blocks=regenerate_blocks(answer))
         else:
             answer = route_reply(state["route"], state.get("sections", []))
             await reply(answer)
         await repo.save_message(pool, session_id, "assistant", answer)
     except llm.LLMError:
         logger.exception("session=%s %s request: no valid LLM answer", session_id, kind)
-        await reply(FAILURE_REPLIES[kind][0])
+        await _reply_failure(reply, kind, FAILURE_REPLIES[kind][0])
     except Exception:
         # Boundary: agent, DB, rendering and Slack upload errors all end here.
         logger.exception("session=%s %s request failed", session_id, kind)
-        await reply(FAILURE_REPLIES[kind][1])
+        await _reply_failure(reply, kind, FAILURE_REPLIES[kind][1])
+
+
+async def _reply_failure(reply: Reply, kind: RequestKind, text: str) -> None:
+    # The clicked button was replaced, so a failed regeneration offers a fresh one.
+    await reply(text, blocks=regenerate_blocks(text) if kind == "regenerate" else None)
 
 
 async def _run_with_progress(graph: Any, reply: Reply, request: dict[str, Any]) -> dict:
@@ -449,7 +527,7 @@ async def _run_with_progress(graph: Any, reply: Reply, request: dict[str, Any]) 
     async for update in graph.astream(request, stream_mode="updates"):
         for node, output in update.items():
             state.update(output)
-            if message := progress_message(node, output):
+            if message := progress_message(node, state):
                 await reply(message)
     return state
 

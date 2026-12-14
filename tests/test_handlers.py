@@ -9,7 +9,7 @@ from app.slack.handlers import (
     answer_message,
     approval_note,
     approval_reply,
-    approved_blocks,
+    buttons_replaced,
     classify_message,
     delivery_comment,
     escape_slack,
@@ -18,10 +18,12 @@ from app.slack.handlers import (
     open_questions_text,
     progress_message,
     proposal_filename,
+    regenerate_blocks,
     request_text,
     review_blocks,
     revision_comment,
     route_reply,
+    update_message,
     upload_receipt,
 )
 from tests.proposal_fixtures import chunk, make_proposal, research_result, section
@@ -144,12 +146,15 @@ def test_open_questions_text_when_none():
 def test_progress_messages_for_intake_and_research_only():
     research = research_result(chunk(client="A"), chunk(client="B"), chunk(source="transcript"))
     research.searches = []
-    assert "Searching past proposals" in progress_message("intake", {"profile": make_profile()})
-    assert progress_message("research", {"research": research}) == (
+    new = {"route": Route(kind="new_proposal"), "profile": make_profile()}
+    assert "Searching past proposals" in progress_message("intake", new)
+    update = {"route": Route(kind="transcript_update"), "profile": make_profile()}
+    assert progress_message("intake", update) is None  # the summary comes at the end
+    assert progress_message("research", new | {"research": research}) == (
         "Ran 0 searches: 2 relevant sections from 2 past proposals, 1 parts of the call.\n"
         "Writing the proposal…"
     )
-    assert progress_message("render", {"docx": b""}) is None
+    assert progress_message("render", new) is None
     assert "Reading the call" in progress_message("router", {"route": Route(kind="new_proposal")})
     assert progress_message("router", {"route": Route(kind="question")}) == "Searching the call…"
     assert progress_message("router", {"route": Route(kind="other")}) is None
@@ -226,11 +231,11 @@ def test_approval_reply(clicked, approved, latest, expected):
     assert approval_reply(clicked, approved, latest) == expected
 
 
-def test_approved_blocks_replace_the_button_with_a_note():
+def test_buttons_replaced_by_a_note():
     message = {"blocks": review_blocks(make_profile(), 2)}
-    blocks = approved_blocks(message, 2, "U1")
+    blocks = buttons_replaced(message, "v2 approved")
     assert [b["type"] for b in blocks] == ["section", "context"]
-    assert blocks[1]["elements"][0]["text"] == ":white_check_mark: v2 approved by <@U1>"
+    assert blocks[1]["elements"][0]["text"] == "v2 approved"
 
 
 def test_approval_note_only_when_an_earlier_version_is_approved():
@@ -248,3 +253,18 @@ def test_answer_message_quotes_each_verified_quote_escaped():
     assert answer_message(answer) == (
         "Marcus wants Q3 &lt;soon&gt;.\n> “We need this live by Q3 &amp; no later” (Marcus)"
     )
+
+
+def test_update_message_lists_changes_and_offers_regenerate():
+    before = make_profile(budget=fact("conflicting", "$50k vs $120k"))
+    after = make_profile(budget=fact("present", "<$120k>", [Quote(speaker="J", text="x")]))
+    text = update_message(before, after, 2)
+    assert text.splitlines() == [
+        "*Client facts updated from all transcripts.* Draft v2 is unchanged.",
+        "What changed:",
+        "• Budget: conflicting → present: &lt;$120k&gt;",
+        "Open questions: 0 (was 1). Regenerate the proposal to use the new information.",
+    ]
+    assert "No change in the client facts." in update_message(after, after, 2)
+    blocks = regenerate_blocks(text)
+    assert blocks[1]["elements"][0]["action_id"] == "regenerate_proposal"
