@@ -1,4 +1,4 @@
-"""Shared Pydantic models: ClientProfile, Field status, ProposalSection, Block, Proposal, Intent.
+"""Shared Pydantic models: ClientProfile, Field status, ProposalSection, Block, Proposal, Route.
 The contracts between agents.
 """
 
@@ -353,3 +353,60 @@ class WriterInput(BaseModel):
     session_id: UUID
     profile: ClientProfile
     research: ResearchResult
+
+
+class StoredVersion(BaseModel):
+    """A proposal version as loaded from proposal_versions."""
+
+    version: int
+    status: Literal["draft", "approved"]
+    proposal: Proposal
+    chunk_ids: list[UUID]
+
+
+# --- Router: what the user wants ---------------------------------------------------------------
+
+RequestKind = Literal["upload", "text"]
+RouteKind = Literal[
+    "new_proposal",  # a transcript was uploaded: draft a proposal
+    "question",  # answer from the call and past proposals
+    "change_request",  # revise the named sections of the latest draft
+    "clarify",  # a change request, but which section is unclear: ask
+    "no_transcript",  # text before any transcript: ask for one
+    "no_draft",  # a change request before any draft exists
+    "other",  # greetings, thanks, anything else: say what the bot can do
+]
+
+
+class SectionRef(BaseModel):
+    id: str
+    title: str
+
+
+class RouterInput(BaseModel):
+    session_id: UUID
+    kind: RequestKind
+    text: str
+    has_transcript: bool
+    sections: list[SectionRef] = Field(description="Sections of the latest draft; empty if none.")
+    recent_messages: list[str] = Field(description="'user: …' / 'assistant: …', oldest first.")
+
+
+class RouterDecision(BaseModel):
+    """What the router's LLM returns (strict schema: every field required)."""
+
+    intent: Literal["question", "change_request", "other"]
+    section_ids: list[str] = Field(
+        description="For change_request: IDs of the sections the request is clearly about, from "
+        "the list given. Empty if it is unclear which section is meant, and for other intents."
+    )
+    request: str = Field(
+        description="The user's request rewritten to stand alone, resolving words like 'that' or "
+        "'the same' from the recent messages. Keep the meaning; add nothing."
+    )
+
+
+class Route(BaseModel):
+    kind: RouteKind
+    request: str = ""
+    section_ids: list[str] = []

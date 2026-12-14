@@ -4,6 +4,7 @@ write SQL directly.
 
 import logging
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 from pgvector.psycopg import register_vector_async
@@ -11,7 +12,9 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from app.models import ClientProfile, Proposal, TranscriptText
+from app.models import ClientProfile, Proposal, StoredVersion, TranscriptText
+
+MessageRole = Literal["user", "assistant"]
 
 logger = logging.getLogger(__name__)
 
@@ -153,3 +156,53 @@ async def save_proposal_version(
         row = await cursor.fetchone()
         assert row is not None
         return row[0]
+
+
+async def has_transcripts(pool: AsyncConnectionPool, session_id: UUID) -> bool:
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "SELECT EXISTS (SELECT 1 FROM transcripts WHERE session_id = %s)", (session_id,)
+        )
+        row = await cursor.fetchone()
+        return bool(row and row[0])
+
+
+async def latest_version(pool: AsyncConnectionPool, session_id: UUID) -> StoredVersion | None:
+    """The newest proposal version of the session (draft or approved), or None if there is none."""
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "SELECT version, status, sections, chunk_ids FROM proposal_versions "
+            "WHERE session_id = %s ORDER BY version DESC LIMIT 1",
+            (session_id,),
+        )
+        row = await cursor.fetchone()
+    if row is None:
+        return None
+    version, status, sections, chunk_ids = row
+    return StoredVersion(
+        version=version,
+        status=status,
+        proposal=Proposal.model_validate(sections),
+        chunk_ids=chunk_ids,
+    )
+
+
+async def save_message(
+    pool: AsyncConnectionPool, session_id: UUID, role: MessageRole, text: str
+) -> None:
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO messages (session_id, role, text) VALUES (%s, %s, %s)",
+            (session_id, role, text),
+        )
+
+
+async def recent_messages(pool: AsyncConnectionPool, session_id: UUID, limit: int) -> list[str]:
+    """The last `limit` messages as 'role: text', oldest first (context for the Router)."""
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "SELECT role, text FROM messages WHERE session_id = %s ORDER BY id DESC LIMIT %s",
+            (session_id, limit),
+        )
+        rows = await cursor.fetchall()
+    return [f"{role}: {text}" for role, text in reversed(rows)]

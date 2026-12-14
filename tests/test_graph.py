@@ -5,8 +5,9 @@ import uuid
 import pytest
 
 from app import graph
-from app.agents import intake, research, writer
+from app.agents import intake, research, router, writer
 from app.db import repo
+from app.models import Route
 from tests.proposal_fixtures import make_proposal, research_result
 from tests.test_intake import make_profile
 
@@ -15,6 +16,20 @@ from tests.test_intake import make_profile
 def fakes(monkeypatch):
     calls: list[str] = []
     profile, evidence, proposal = make_profile(), research_result(), make_proposal()
+    route = {"value": Route(kind="new_proposal")}
+
+    async def fake_latest_version(pool, session_id):
+        return None
+
+    async def fake_has_transcripts(pool, session_id):
+        return True
+
+    async def fake_recent_messages(pool, session_id, limit):
+        return []
+
+    async def fake_router(router_input):
+        calls.append("router")
+        return route["value"]
 
     async def fake_list_transcripts(pool, session_id):
         calls.append("load transcripts")
@@ -41,25 +56,35 @@ def fakes(monkeypatch):
         calls.append("save version")
         return 3
 
+    monkeypatch.setattr(repo, "latest_version", fake_latest_version)
+    monkeypatch.setattr(repo, "has_transcripts", fake_has_transcripts)
+    monkeypatch.setattr(repo, "recent_messages", fake_recent_messages)
+    monkeypatch.setattr(router, "run", fake_router)
     monkeypatch.setattr(repo, "list_transcripts", fake_list_transcripts)
     monkeypatch.setattr(intake, "run", fake_intake)
     monkeypatch.setattr(repo, "save_client_profile", fake_save_profile)
     monkeypatch.setattr(research, "run", fake_research)
     monkeypatch.setattr(writer, "run", fake_writer)
     monkeypatch.setattr(repo, "save_proposal_version", fake_save_version)
-    return calls
+    return calls, route
 
 
-async def test_new_proposal_graph_runs_every_step_in_order(fakes):
-    proposal_graph = graph.build_proposal_graph(pool=None)
-    nodes = []
-    final = {}
-    async for update in proposal_graph.astream({"session_id": uuid.uuid4()}, stream_mode="updates"):
+async def run_graph(kind: str, text: str = "") -> tuple[list[str], dict]:
+    nodes, final = [], {}
+    request = {"session_id": uuid.uuid4(), "kind": kind, "text": text}
+    async for update in graph.build_graph(pool=None).astream(request, stream_mode="updates"):
         for node, output in update.items():
             nodes.append(node)
             final.update(output)
-    assert nodes == ["intake", "research", "writer", "save", "render"]
-    assert fakes == [
+    return nodes, final
+
+
+async def test_upload_runs_every_proposal_step_in_order(fakes):
+    calls, _ = fakes
+    nodes, final = await run_graph("upload")
+    assert nodes == ["router", "intake", "research", "writer", "save", "render"]
+    assert calls == [
+        "router",
         "load transcripts",
         "intake",
         "save profile",
@@ -69,3 +94,11 @@ async def test_new_proposal_graph_runs_every_step_in_order(fakes):
     ]
     assert final["version"] == 3
     assert final["docx"].startswith(b"PK")  # a DOCX is a zip file
+
+
+async def test_routes_without_a_document_end_after_the_router(fakes):
+    calls, route = fakes
+    route["value"] = Route(kind="clarify", request="change it")
+    nodes, final = await run_graph("text", "change it")
+    assert nodes == ["router"] and calls == ["router"]
+    assert final["route"].kind == "clarify" and final["sections"] == []

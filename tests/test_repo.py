@@ -97,3 +97,35 @@ async def test_save_proposal_version_numbers_versions_and_keeps_json(pool):
         assert chunk_ids == [chunk_id] and status == "draft"
     finally:
         await delete_rows(pool, "DELETE FROM sessions WHERE slack_channel_id = %s", channel_id)
+
+
+async def test_latest_version_and_has_transcripts(pool):
+    channel_id = f"CTEST{uuid.uuid4().hex[:8]}"
+    try:
+        session_id = await repo.get_or_create_session(pool, channel_id)
+        assert await repo.has_transcripts(pool, session_id) is False
+        assert await repo.latest_version(pool, session_id) is None
+        await repo.save_transcript(pool, session_id, "F1", "call.txt", "a b", 2)
+        assert await repo.has_transcripts(pool, session_id) is True
+
+        chunk_id = uuid.uuid4()
+        await repo.save_proposal_version(pool, session_id, make_proposal(), [])
+        await repo.save_proposal_version(pool, session_id, make_proposal(), [chunk_id])
+        latest = await repo.latest_version(pool, session_id)
+        assert (latest.version, latest.status, latest.chunk_ids) == (2, "draft", [chunk_id])
+        assert latest.proposal == make_proposal()
+    finally:
+        await delete_rows(pool, "DELETE FROM sessions WHERE slack_channel_id = %s", channel_id)
+
+
+async def test_recent_messages_are_the_last_n_oldest_first(pool):
+    channel_id = f"CTEST{uuid.uuid4().hex[:8]}"
+    try:
+        session_id = await repo.get_or_create_session(pool, channel_id)
+        assert await repo.recent_messages(pool, session_id, 2) == []
+        await repo.save_message(pool, session_id, "user", "one")
+        await repo.save_message(pool, session_id, "assistant", "two")
+        await repo.save_message(pool, session_id, "user", "three")
+        assert await repo.recent_messages(pool, session_id, 2) == ["assistant: two", "user: three"]
+    finally:
+        await delete_rows(pool, "DELETE FROM sessions WHERE slack_channel_id = %s", channel_id)

@@ -1,6 +1,10 @@
 """Slack Bolt (Socket Mode) handlers: ack fast, ignore bot messages, dedupe events, run the work
 in the background.
 
+The bot reads every upload in a channel it is in, but answers text only when it is spoken to: a
+mention, a direct message, or a reply in a thread the bot started. It replies where the user
+wrote (in the thread, or in the channel).
+
 Bolt's default (process_before_response=False) acks every event before the listener runs and then
 runs the listener as a background task, so Slack's 3-second deadline is met however long the work
 takes (slack_bolt/listener/asyncio_runner.py).
@@ -8,18 +12,20 @@ takes (slack_bolt/listener/asyncio_runner.py).
 
 import asyncio
 import logging
+import re
+from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
 
 from psycopg_pool import AsyncConnectionPool
-from slack_bolt.async_app import AsyncAck, AsyncApp, AsyncSay
+from slack_bolt.async_app import AsyncAck, AsyncApp, AsyncBoltContext, AsyncSay
 from slack_sdk.web.async_client import AsyncWebClient
 
 from app import llm
 from app.config import settings
 from app.db import repo
-from app.graph import build_proposal_graph
-from app.models import ClientProfile, Proposal, ResearchResult
+from app.graph import build_graph
+from app.models import ClientProfile, Proposal, RequestKind, ResearchResult, Route, SectionRef
 from app.rag import ingest
 from app.slack import files
 
@@ -27,16 +33,33 @@ logger = logging.getLogger(__name__)
 
 MessageKind = Literal["file", "text", "ignore"]
 
-UPLOAD_HINT = "To start, upload a discovery-call transcript (.txt, .md or .docx) in this channel."
 FAILURE_REPLY = "Sorry, something went wrong on my side while reading that. Please try again."
-AI_UNAVAILABLE_REPLY = (
-    "I saved the transcript, but couldn't finish the proposal right now (the AI service is busy "
-    "or unavailable). Please upload it again in a few minutes."
+# Failure replies per request kind: (AI unavailable, anything else).
+FAILURE_REPLIES: dict[RequestKind, tuple[str, str]] = {
+    "upload": (
+        "I saved the transcript, but couldn't finish the proposal right now (the AI service is "
+        "busy or unavailable). Please upload it again in a few minutes.",
+        "I saved the transcript, but something went wrong on my side while writing the "
+        "proposal. Please try again.",
+    ),
+    "text": (
+        "Sorry, I couldn't do that right now (the AI service is busy or unavailable). Please try "
+        "again in a few minutes.",
+        "Sorry, something went wrong on my side. Please try again.",
+    ),
+}
+NO_TRANSCRIPT_REPLY = (
+    "Upload a discovery-call transcript (.txt, .md or .docx) in this channel first. Then I can "
+    "write a proposal, answer questions about the call and change the draft."
 )
-PROPOSAL_FAILURE_REPLY = (
-    "I saved the transcript, but something went wrong on my side while writing the proposal. "
-    "Please try again."
+NO_DRAFT_REPLY = (
+    "There is no proposal draft to change yet. Upload the transcript again and I'll write one."
 )
+HELP_REPLY = (
+    'I can answer questions about the call ("what did the client say about their deadline?") '
+    'and change sections of the draft ("make the timeline section more detailed").'
+)
+NOT_BUILT_REPLY = "Understood ({kind}), but I can't do that yet: it arrives in the next version."
 APPROVE_NOT_READY_REPLY = "Thanks! Approving drafts arrives in the next version of the bot."
 APPROVE_ACTION_ID = "approve_proposal"
 # Slack shows an uploaded file a moment after the upload call returns; wait up to 5 s for it.
@@ -47,7 +70,19 @@ MAX_BLOCK_TEXT = 2_900
 REASON_LABELS = {"conflicting": "Conflicting", "missing": "Missing", "unverified": "Unverified"}
 
 
-def classify_message(event: dict[str, Any]) -> MessageKind:
+@dataclass
+class Reply:
+    """Where answers go: the thread the user wrote in, or the channel."""
+
+    say: AsyncSay
+    channel_id: str
+    thread_ts: str | None = None
+
+    async def __call__(self, text: str, blocks: list[dict[str, Any]] | None = None) -> None:
+        await self.say(text=text, blocks=blocks, thread_ts=self.thread_ts)
+
+
+def classify_message(event: dict[str, Any], bot_user_id: str | None) -> MessageKind:
     """Decide from the raw event whether to handle it. Pure, so it is unit-tested."""
     # Any bot, not only this one: another bot posting files must not trigger paid LLM work,
     # and our own DOCX uploads must not loop back in.
@@ -58,10 +93,30 @@ def classify_message(event: dict[str, Any]) -> MessageKind:
     subtype = event.get("subtype")
     if subtype == "file_share" and event.get("files"):
         return "file"
-    if subtype is None and event.get("text", "").strip():
-        return "text"
+    if subtype is None and request_text(event, bot_user_id):
+        return "text" if is_addressed_to_bot(event, bot_user_id) else "ignore"
     # Edits, deletions, joins and other subtypes are not requests.
     return "ignore"
+
+
+def is_addressed_to_bot(event: dict[str, Any], bot_user_id: str | None) -> bool:
+    """A direct message, a mention, or a reply in a thread the bot started. Everything else in a
+    busy channel is people talking to each other."""
+    if event.get("channel_type") == "im":
+        return True
+    if not bot_user_id:
+        return False
+    if f"<@{bot_user_id}>" in event.get("text", ""):
+        return True
+    return bool(event.get("thread_ts")) and event.get("parent_user_id") == bot_user_id
+
+
+def request_text(event: dict[str, Any], bot_user_id: str | None) -> str:
+    """The message without the bot's mention."""
+    text = event.get("text", "")
+    if bot_user_id:
+        text = re.sub(rf"<@{re.escape(bot_user_id)}>", " ", text)
+    return " ".join(text.split())
 
 
 def upload_receipt(filename: str, company_name: str | None, word_count: int) -> str:
@@ -109,11 +164,30 @@ def research_summary(research: ResearchResult) -> str:
 
 def progress_message(node: str, output: dict[str, Any]) -> str | None:
     """What to post when a graph step finishes (None: nothing to say)."""
+    if node == "router" and output["route"].kind == "new_proposal":
+        return "Reading the call for client facts…"
     if node == "intake":
         return f"{intake_summary(output['profile'])}\nSearching past proposals…"
     if node == "research":
         return f"{research_summary(output['research'])}\nWriting the proposal…"
     return None
+
+
+def route_reply(route: Route, sections: list[SectionRef]) -> str:
+    """The answer for a route that ends without a document."""
+    if route.kind == "no_transcript":
+        return NO_TRANSCRIPT_REPLY
+    if route.kind == "no_draft":
+        return NO_DRAFT_REPLY
+    if route.kind == "clarify":
+        titles = ", ".join(f"*{escape_slack(section.title)}*" for section in sections)
+        return (
+            f"Which section should I change? The draft has: {titles}. "
+            "Reply to this message in a thread, naming the section."
+        )
+    if route.kind in ("question", "change_request"):
+        return NOT_BUILT_REPLY.format(kind=route.kind.replace("_", " "))
+    return HELP_REPLY
 
 
 def proposal_filename(client: str, version: int) -> str:
@@ -155,32 +229,40 @@ def review_blocks(profile: ClientProfile, version: int) -> list[dict[str, Any]]:
 
 def build_app(pool: AsyncConnectionPool) -> AsyncApp:
     app = AsyncApp(token=settings.slack_bot_token.get_secret_value())
-    proposal_graph = build_proposal_graph(pool)
+    graph = build_graph(pool)
 
     @app.event("message")
     async def on_message(
-        body: dict[str, Any], event: dict[str, Any], say: AsyncSay, client: AsyncWebClient
+        body: dict[str, Any],
+        event: dict[str, Any],
+        say: AsyncSay,
+        client: AsyncWebClient,
+        context: AsyncBoltContext,
     ) -> None:
-        kind = classify_message(event)
+        kind = classify_message(event, context.bot_user_id)
         if kind == "ignore":
             return
         if not await repo.claim_event(pool, body["event_id"]):
             logger.info("Duplicate Slack event %s ignored", body["event_id"])
             return
+        reply = Reply(say, event["channel"], event.get("thread_ts"))
         if kind == "text":
-            await say(UPLOAD_HINT)
+            text = request_text(event, context.bot_user_id)
+            await run_request(pool, graph, client, reply, "text", text)
             return
-        saved_in_session = None
+        saved_any = False
         for slack_file in event["files"]:
-            reply, session_id = await receive_transcript(pool, client, event["channel"], slack_file)
-            await say(reply)
-            saved_in_session = session_id or saved_in_session
-        if saved_in_session is not None:
-            await draft_proposal(proposal_graph, client, say, event["channel"], saved_in_session)
+            receipt, session_id = await receive_transcript(
+                pool, client, event["channel"], slack_file
+            )
+            await reply(receipt)
+            saved_any = saved_any or session_id is not None
+        if saved_any:
+            await run_request(pool, graph, client, reply, "upload")
 
     @app.action(APPROVE_ACTION_ID)
     async def on_approve(ack: AsyncAck, say: AsyncSay) -> None:
-        # Stub until M5: acknowledged so Slack shows no error on the button.
+        # Stub until approval is built: acknowledged so Slack shows no error on the button.
         await ack()
         await say(APPROVE_NOT_READY_REPLY)
 
@@ -228,55 +310,68 @@ async def receive_transcript(
     return upload_receipt(filename, files.find_company_name(text), word_count), session_id
 
 
-async def draft_proposal(
-    proposal_graph: Any,
+async def run_request(
+    pool: AsyncConnectionPool,
+    graph: Any,
     client: AsyncWebClient,
-    say: AsyncSay,
-    channel_id: str,
-    session_id: UUID,
+    reply: Reply,
+    kind: RequestKind,
+    text: str = "",
 ) -> None:
-    """Run the new-proposal graph, posting progress after each step, then deliver the DOCX."""
-    await say("Reading the call for client facts…")
+    """Run the graph for one request (upload or text), posting progress after each step, then
+    deliver the DOCX or answer from the route."""
+    session_id = None
     try:
-        state = await _run_with_progress(proposal_graph, say, session_id)
-        await _deliver(client, say, channel_id, state)
+        session_id = await repo.get_or_create_session(pool, reply.channel_id)
+        if text:
+            await repo.save_message(pool, session_id, "user", text)
+        request = {"session_id": session_id, "kind": kind, "text": text}
+        state = await _run_with_progress(graph, reply, request)
+        if "docx" in state:
+            answer = await _deliver(client, reply, state)
+        else:
+            answer = route_reply(state["route"], state.get("sections", []))
+            await reply(answer)
+        await repo.save_message(pool, session_id, "assistant", answer)
     except llm.LLMError:
-        logger.exception("session=%s proposal: no valid LLM answer", session_id)
-        await say(AI_UNAVAILABLE_REPLY)
+        logger.exception("session=%s %s request: no valid LLM answer", session_id, kind)
+        await reply(FAILURE_REPLIES[kind][0])
     except Exception:
         # Boundary: agent, DB, rendering and Slack upload errors all end here.
-        logger.exception("session=%s proposal failed", session_id)
-        await say(PROPOSAL_FAILURE_REPLY)
+        logger.exception("session=%s %s request failed", session_id, kind)
+        await reply(FAILURE_REPLIES[kind][1])
 
 
-async def _run_with_progress(proposal_graph: Any, say: AsyncSay, session_id: UUID) -> dict:
+async def _run_with_progress(graph: Any, reply: Reply, request: dict[str, Any]) -> dict:
     # "updates" mode yields only what each node returned, so start from the input.
-    state: dict[str, Any] = {"session_id": session_id}
-    async for update in proposal_graph.astream({"session_id": session_id}, stream_mode="updates"):
+    state: dict[str, Any] = dict(request)
+    async for update in graph.astream(request, stream_mode="updates"):
         for node, output in update.items():
             state.update(output)
             if message := progress_message(node, output):
-                await say(message)
+                await reply(message)
     return state
 
 
-async def _deliver(
-    client: AsyncWebClient, say: AsyncSay, channel_id: str, state: dict[str, Any]
-) -> None:
+async def _deliver(client: AsyncWebClient, reply: Reply, state: dict[str, Any]) -> str:
+    """Upload the DOCX, then the open questions and [Approve]. Returns a note for the history."""
     proposal, version = state["proposal"], state["version"]
     upload = await client.files_upload_v2(
-        channel=channel_id,
+        channel=reply.channel_id,
+        thread_ts=reply.thread_ts,
         content=state["docx"],
         filename=proposal_filename(proposal.client, version),
         title=proposal.title,
         initial_comment=delivery_comment(proposal, version, state["research"]),
     )
-    await _wait_until_shared(client, upload["files"][0]["id"], channel_id, state["session_id"])
-    await say(
-        text=open_questions_text(state["profile"]),
-        blocks=review_blocks(state["profile"], version),
+    await _wait_until_shared(
+        client, upload["files"][0]["id"], reply.channel_id, state["session_id"]
+    )
+    await reply(
+        open_questions_text(state["profile"]), blocks=review_blocks(state["profile"], version)
     )
     logger.info("session=%s delivered proposal v%d", state["session_id"], version)
+    return f"Delivered draft v{version} of the proposal."
 
 
 async def _wait_until_shared(

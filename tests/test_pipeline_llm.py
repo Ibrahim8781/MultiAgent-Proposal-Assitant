@@ -11,7 +11,7 @@ from docx import Document
 
 from app.config import PROJECT_ROOT
 from app.db import repo
-from app.graph import build_proposal_graph
+from app.graph import build_graph
 from app.models import REQUIRED_SECTION_TYPES
 from app.rag import ingest
 
@@ -27,7 +27,8 @@ async def test_sample_transcript_becomes_a_complete_docx(pool):
         await ingest.index_transcript(pool, session_id, transcript_id, text)
 
         started = time.monotonic()
-        state = await build_proposal_graph(pool).ainvoke({"session_id": session_id})
+        request = {"session_id": session_id, "kind": "upload", "text": ""}
+        state = await build_graph(pool).ainvoke(request)
         print(f"\npipeline took {time.monotonic() - started:.0f} s")
 
         proposal, research = state["proposal"], state["research"]

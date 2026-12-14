@@ -1,7 +1,10 @@
 import pytest
 
-from app.models import NamedFact, Quote
+from app.models import NamedFact, Quote, Route, SectionRef
 from app.slack.handlers import (
+    HELP_REPLY,
+    NO_TRANSCRIPT_REPLY,
+    Reply,
     classify_message,
     delivery_comment,
     escape_slack,
@@ -10,19 +13,30 @@ from app.slack.handlers import (
     open_questions_text,
     progress_message,
     proposal_filename,
+    request_text,
     review_blocks,
+    route_reply,
     upload_receipt,
 )
 from tests.proposal_fixtures import chunk, make_proposal, research_result
 from tests.test_intake import fact, make_profile
 
 HUMAN = {"channel": "C1", "user": "U1"}
+BOT = "UBOT"
 
 
 @pytest.mark.parametrize(
     ("event", "expected"),
     [
-        ({**HUMAN, "text": "hello"}, "text"),
+        # Text is answered only when it is meant for the bot.
+        ({**HUMAN, "text": "<@UBOT> what about the deadline?"}, "text"),
+        ({**HUMAN, "channel_type": "im", "text": "hello"}, "text"),
+        ({**HUMAN, "text": "the timeline one", "thread_ts": "1.0", "parent_user_id": BOT}, "text"),
+        ({**HUMAN, "text": "hello team"}, "ignore"),
+        ({**HUMAN, "text": "reply", "thread_ts": "1.0", "parent_user_id": "U2"}, "ignore"),
+        ({**HUMAN, "text": "<@U2> can you check this?"}, "ignore"),
+        ({**HUMAN, "text": "<@UBOT>"}, "ignore"),  # a bare mention asks nothing
+        # Uploads in the channel are always read.
         ({**HUMAN, "subtype": "file_share", "files": [{"id": "F1"}], "text": ""}, "file"),
         # Bots, including our own DOCX uploads, never trigger work.
         ({**HUMAN, "bot_id": "B1", "subtype": "file_share", "files": [{"id": "F1"}]}, "ignore"),
@@ -36,7 +50,36 @@ HUMAN = {"channel": "C1", "user": "U1"}
     ],
 )
 def test_classify_message(event, expected):
-    assert classify_message(event) == expected
+    assert classify_message(event, BOT) == expected
+
+
+def test_without_a_bot_id_only_direct_messages_are_answered():
+    assert classify_message({**HUMAN, "text": "<@UBOT> hi"}, None) == "ignore"
+    assert classify_message({**HUMAN, "channel_type": "im", "text": "hi"}, None) == "text"
+
+
+def test_request_text_drops_the_mention():
+    event = {"text": "<@UBOT>  make the timeline\nmore detailed <@U2>"}
+    assert request_text(event, BOT) == "make the timeline more detailed <@U2>"
+
+
+async def test_reply_posts_in_the_users_thread():
+    posted = []
+
+    async def fake_say(**kwargs):
+        posted.append(kwargs)
+
+    await Reply(fake_say, "C1", "1.0")("hi")
+    await Reply(fake_say, "C1")("there")
+    assert [p["thread_ts"] for p in posted] == ["1.0", None]
+
+
+def test_route_replies():
+    sections = [SectionRef(id="timeline", title="Timeline <draft>")]
+    assert route_reply(Route(kind="no_transcript"), []) == NO_TRANSCRIPT_REPLY
+    assert route_reply(Route(kind="other"), sections) == HELP_REPLY
+    clarify = route_reply(Route(kind="clarify"), sections)
+    assert clarify.startswith("Which section") and "*Timeline &lt;draft&gt;*" in clarify
 
 
 def test_upload_receipt_with_company():
@@ -101,6 +144,8 @@ def test_progress_messages_for_intake_and_research_only():
         "Writing the proposal…"
     )
     assert progress_message("render", {"docx": b""}) is None
+    assert "Reading the call" in progress_message("router", {"route": Route(kind="new_proposal")})
+    assert progress_message("router", {"route": Route(kind="question")}) is None
 
 
 def test_proposal_filename_is_safe():
