@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     llm_router_model: str = "openai/gpt-oss-20b"
     llm_fallback_model: str = "gemini-2.5-flash"
 
-    database_url: str = "postgresql://app:app@localhost:5434/proposals"
+    database_url: str = "postgresql://app:app@127.0.0.1:5434/proposals"
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     # Absolute paths from the project root, so they work whatever folder the app starts in.
     embedding_cache_dir: Path = PROJECT_ROOT / ".cache" / "fastembed"

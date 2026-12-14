@@ -234,7 +234,7 @@ Checked from a fresh clone on an empty database (Windows 10): about 15 minutes, 
    | `SLACK_APP_TOKEN` | App-level token for Socket Mode (`xapp-…`) |
    | `GROQ_API_KEY` | Primary LLM |
    | `GEMINI_API_KEY` | Fallback LLM (optional) |
-   | `DATABASE_URL` | Already set: `postgresql://app:app@localhost:5434/proposals` |
+   | `DATABASE_URL` | Already set: `postgresql://app:app@127.0.0.1:5434/proposals` |
 3. **Start it:**
    ```bash
    docker compose up -d      # Postgres + pgvector on port 5434

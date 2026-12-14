@@ -7,8 +7,10 @@ services:
       POSTGRES_PASSWORD: app
       POSTGRES_DB: proposals
     ports:
-      # 127.0.0.1: reachable from this computer only (the password is "app"; without this, anyone
-      # on the same network could read the transcripts). 5434 avoids clashing with a local Postgres.
+      # 127.0.0.1: reachable from this computer only, not the network (the password is "app";
+      # without this, anyone on the same Wi-Fi could read the transcripts). Connect with
+      # 127.0.0.1, not "localhost": Windows tries localhost as IPv6 (::1) first and waits ~2 s per
+      # connection, and Docker Desktop doesn't publish on ::1. 5434 avoids a local Postgres.
       - "127.0.0.1:5434:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data

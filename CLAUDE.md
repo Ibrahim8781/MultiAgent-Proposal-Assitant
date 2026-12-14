@@ -18,7 +18,7 @@ Lead with the "what" and "why"; put technical details last and keep them brief.
 ## Commands
 - Install deps: `uv sync`
 - Add a dependency: `uv add <pkg>` (**ask the user first**)
-- Database: `docker compose up -d` (Postgres + pgvector on localhost:5434)
+- Database: `docker compose up -d` (Postgres + pgvector on 127.0.0.1:5434, this computer only)
 - Run app: `uv run python -m app.main`
 - Tests: `uv run pytest`
 - Lint + format: `uv run ruff check --fix . ; uv run ruff format .`
