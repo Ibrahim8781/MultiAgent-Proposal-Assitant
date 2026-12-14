@@ -1,1 +1,3 @@
-"""LangGraph wiring: one run per Slack message. Router -> (Intake -> Research -> Writer) | Research(answer) | Writer(revise)."""
+"""LangGraph wiring: one run per Slack message. Router -> (Intake -> Research -> Writer) |
+Research(answer) | Writer(revise).
+"""
