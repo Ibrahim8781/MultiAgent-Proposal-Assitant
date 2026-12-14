@@ -10,6 +10,11 @@ A Slack bot (multi-agent, RAG) that turns discovery-call transcripts into DOCX p
 3. In the plan, name the requirement IDs (R/A/T/C/N/E) this milestone covers, and explain
    every non-obvious choice as: *chose X, because Y, rejected Z because W*.
 
+## Talking to the user
+The user is not an experienced developer and must explain this project in an interview.
+Speak in plain language: short sentences, everyday words, jargon explained the first time.
+Lead with the "what" and "why"; put technical details last and keep them brief.
+
 ## Commands
 - Install deps: `uv sync`
 - Add a dependency: `uv add <pkg>` (**ask the user first**)
