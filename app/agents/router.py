@@ -22,8 +22,9 @@ logger = logging.getLogger(__name__)
 SYSTEM_PROMPT = """You route messages that a consultant sends to a proposal-writing assistant.
 
 Classify the latest message (inside <message> tags):
-- question: asks about the client, the discovery call, or past proposals, for example "what did
-  the client say about their deadline?".
+- question: asks about the client, the discovery call, past proposals, or what the current draft
+  says, for example "what did the client say about their deadline?" or "what budget did we
+  propose?".
 - change_request: asks to change the current proposal draft, for example "make the timeline
   section more detailed" or "lower the budget".
 - other: greetings, thanks, or anything else.

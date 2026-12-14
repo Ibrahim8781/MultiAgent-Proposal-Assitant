@@ -151,7 +151,12 @@ def build_graph(pool: AsyncConnectionPool) -> Any:
         )
 
     async def answer_node(state: RunState) -> RunState:
-        question = ResearchInput(session_id=state["session_id"], question=state["route"].request)
+        latest = await repo.latest_version(pool, state["session_id"])
+        question = ResearchInput(
+            session_id=state["session_id"],
+            question=state["route"].request,
+            draft=latest.proposal if latest else None,
+        )
         result = await research.run(question, pool)
         assert result.answer is not None  # question mode always answers
         return {"answer": result.answer}

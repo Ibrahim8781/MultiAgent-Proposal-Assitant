@@ -305,6 +305,7 @@ class ResearchInput(BaseModel):
     session_id: UUID
     profile: ClientProfile | None = None  # needed to research a new proposal
     question: str | None = None  # set: answer this question instead
+    draft: "Proposal | None" = None  # the latest draft, so a question can be about it
 
 
 class Answer(BaseModel):

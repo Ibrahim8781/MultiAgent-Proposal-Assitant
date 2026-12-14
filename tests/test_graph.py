@@ -238,3 +238,20 @@ def test_same_company(first, second, same):
 )
 def test_different_company(previous, profile, expected):
     assert graph.different_company(previous, profile) == expected
+
+
+async def test_question_gets_the_latest_draft(fakes, monkeypatch):
+    _, route, stored = fakes
+    route["value"] = Route(kind="question", request="What budget did we propose?")
+    stored["value"] = StoredVersion(
+        version=2, status="draft", proposal=make_proposal(), chunk_ids=[]
+    )
+    seen = []
+
+    async def fake_research(research_input, pool):
+        seen.append(research_input.draft)
+        return research_result().model_copy(update={"answer": Answer(text="$48k", quotes=[])})
+
+    monkeypatch.setattr(research, "run", fake_research)
+    await run_graph("text", "what budget did we propose?")
+    assert seen == [stored["value"].proposal]
