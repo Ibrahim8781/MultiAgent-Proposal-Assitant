@@ -21,6 +21,8 @@ HEADER_LINES = 15
 COMPANY_LINE = re.compile(r"^\s*company\s*:\s*(?P<name>\S.*?)\s*$", re.IGNORECASE)
 # The bot token only ever goes to Slack's own file host. (aiohttp drops it on a redirect elsewhere.)
 SLACK_FILE_HOST = "files.slack.com"
+# A .docx is a zip file: a few KB can unpack to gigabytes. A real transcript is far below this.
+MAX_DOCX_UNZIPPED_BYTES = 20_000_000
 
 
 class UploadRejected(Exception):
@@ -64,10 +66,23 @@ def _plain_text(filename: str, content: bytes) -> str:
 
 def _docx_text(filename: str, content: bytes) -> str:
     try:
+        _check_unzipped_size(filename, content)
         document = Document(BytesIO(content))
     except (PackageNotFoundError, zipfile.BadZipFile, KeyError, ValueError) as error:
         raise UploadRejected(f"`{filename}` is not a valid Word document.") from error
     return "\n".join(paragraph.text for paragraph in document.paragraphs)
+
+
+def _check_unzipped_size(filename: str, content: bytes) -> None:
+    """Refuse a .docx that would unpack too large. The sizes come from the zip's own index;
+    Python's zipfile never unpacks more than the size it lists, so a false index can't get past."""
+    with zipfile.ZipFile(BytesIO(content)) as archive:
+        unzipped = sum(entry.file_size for entry in archive.infolist())
+    if unzipped > MAX_DOCX_UNZIPPED_BYTES:
+        raise UploadRejected(
+            f"`{filename}` unpacks to {unzipped / 1_000_000:.0f} MB, which is far too big for a "
+            "call transcript."
+        )
 
 
 def count_words(text: str) -> int:

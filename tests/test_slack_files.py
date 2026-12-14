@@ -1,3 +1,4 @@
+import zipfile
 from io import BytesIO
 from pathlib import Path
 
@@ -108,3 +109,14 @@ async def test_download_refuses_links_outside_slack_before_sending_the_token(mon
     monkeypatch.setattr(files.aiohttp, "ClientSession", no_network)
     with pytest.raises(UploadRejected, match="doesn't point to Slack"):
         await files.download_file(url, "xoxb-secret", MAX_BYTES)
+
+
+def test_extract_text_refuses_a_docx_that_unpacks_too_large():
+    # 25 MB of zeros squeezes to a few KB: the shape of a zip bomb.
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", b"\0" * 25_000_000)
+    content = buffer.getvalue()
+    assert len(content) < 100_000
+    with pytest.raises(UploadRejected, match="far too big"):
+        extract_text("call.docx", content)
