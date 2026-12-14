@@ -28,7 +28,7 @@ Slack message ──► Router ─ question ────────► Research
 | Agent | One job | How it works | LLM calls |
 |---|---|---|---|
 | **Router** | Work out what the user wants | Plain code for file uploads and button clicks. A small LLM call only for free text: `question` / `change_request` / `other`. | 0–1 (small model) |
-| **Intake** | Turn transcripts into structured client facts | Extracts company, industry, problem, goals, budget, timeline, stakeholders, integrations, constraints. **Every field has a status** (`present` / `missing` / `conflicting`) **and a supporting quote**. | 1 |
+| **Intake** | Turn transcripts into structured client facts | Extracts company, industry, problem, goals, budget, timeline, stakeholders, integrations, constraints. **Every field has a status** (`present` / `missing` / `conflicting`) **and a supporting quote**. Code checks each quote really is in the transcript; a fact left without one is flagged "unverified". | 1 |
 | **Research** | Find evidence in the knowledge base | **Tool calling:** the LLM is given `search_past_proposals(query, section_type?, industry?)` and `search_transcript(query)` and decides which searches to run. The code runs them. For a question, it answers from what it found and quotes the source. | 1 |
 | **Writer** | Write or revise the proposal | **New proposal:** decides the outline (from the structure of similar past proposals), then drafts every section in one structured output. **Revision:** returns only the sections that change, matched by ID. | 1 |
 
@@ -103,7 +103,7 @@ It would be a **second source of truth** next to the tables, stored as opaque bl
 Every chunk carries: `source`, `session_id` (transcripts), `client`, `industry`, `section_types`, `heading`.
 
 - **`section_types`** (a list) comes from normalising headings: `OVERVIEW` → `executive_summary`, `WHAT WE WILL BUILD` → `solution`. A list because one heading can cover two topics: `TIMELINE AND COST` → `timeline` + `budget`, so it is found by either search. Unknown headings become `other` and can still be found by meaning.
-- **`industry` uses a fixed list** (retail, logistics, healthcare, manufacturing, fintech, construction, consulting, distribution). Ingestion and Intake both pick from the **same list**, so filters always match. With free text, "Retail" ≠ "retail & e-commerce" and the filter would silently return nothing.
+- **`industry` uses a fixed list** (retail, logistics, healthcare, manufacturing, fintech, construction, consulting, distribution). Ingestion and Intake both pick from the **same list**, so filters always match. Intake returns a list, primary first (Brightline: `retail`, `distribution`), which goes straight into the search filter. With free text, "Retail" ≠ "retail & e-commerce" and the filter would silently return nothing.
 - **Where a past proposal's industry and client come from:** `data/proposals/metadata.json` (file → client, industry), written by hand and validated against the fixed list at startup. The files themselves don't state an industry. A data file, not code, so adding a proposal needs no code change; not an LLM, because tagging must be free, repeatable and checkable. A `.txt` without an entry is skipped with an error in the log.
 - **Search = filter, then rank by meaning:**
   ```sql
@@ -252,7 +252,7 @@ curl http://127.0.0.1:8000/health   # {"status":"ok","database":true}
 | 0 | Setup, skeleton, docs | DB runs, project structure exists | ✅ |
 | 1 | Slack round trip + DB schema | Upload a file → bot replies | ✅ |
 | 2 | Ingestion + retrieval | Test queries return the right sections; filters and fallback work | ✅ |
-| 3 | Intake agent | Flags the budget and timeline conflicts on the sample transcript | ⏳ |
+| 3 | Intake agent | Flags the budget and timeline conflicts on the sample transcript | ✅ |
 | 4 | Research + Writer + DOCX delivery | **Upload → DOCX arrives in Slack** (minimum working system) | ⏳ |
 | 5 | Router, questions, section revisions, approval | Change request → revised DOCX, other sections unchanged | ⏳ |
 | 6 | Edge cases, tests, decision doc, demo | Fresh clone runs end to end | ⏳ |

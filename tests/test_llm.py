@@ -1,0 +1,110 @@
+"""llm.structured_call with fake providers: no network, no rate limit spent."""
+
+import groq
+import httpx
+import pytest
+from langchain_core.messages import AIMessage
+from pydantic import BaseModel, SecretStr, ValidationError
+
+from app import llm
+from app.config import settings
+
+
+class Answer(BaseModel):
+    city: str
+
+
+def ok(city: str) -> dict:
+    return {
+        "raw": AIMessage(f'{{"city": "{city}"}}'),
+        "parsed": Answer(city=city),
+        "parsing_error": None,
+    }
+
+
+def invalid() -> dict:
+    try:
+        Answer.model_validate({})
+    except ValidationError as error:
+        return {"raw": AIMessage("{}"), "parsed": None, "parsing_error": error}
+    raise AssertionError("unreachable")
+
+
+def rate_limited() -> groq.RateLimitError:
+    response = httpx.Response(429, request=httpx.Request("POST", "https://api.groq.com"))
+    return groq.RateLimitError("rate limited", response=response, body=None)
+
+
+class FakeChat:
+    """Stands in for a structured-output chat model; returns or raises the scripted results."""
+
+    def __init__(self, results: list):
+        self.results = results
+        self.received: list[list] = []
+
+    async def ainvoke(self, messages):
+        self.received.append(messages)
+        result = self.results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+
+@pytest.fixture
+def providers(monkeypatch):
+    fakes = {"groq": FakeChat([]), "gemini": FakeChat([])}
+    monkeypatch.setattr(llm, "_groq_chat", lambda model, schema: fakes["groq"])
+    monkeypatch.setattr(llm, "_gemini_chat", lambda schema: fakes["gemini"])
+    monkeypatch.setattr(settings, "gemini_api_key", SecretStr("test-key"))
+    return fakes
+
+
+async def call() -> Answer:
+    return await llm.structured_call(Answer, "system", "user")
+
+
+async def test_valid_answer_returned(providers):
+    providers["groq"].results = [ok("Lahore")]
+    assert await call() == Answer(city="Lahore")
+
+
+async def test_invalid_answer_retried_once_with_the_error(providers):
+    providers["groq"].results = [invalid(), ok("Lahore")]
+    assert await call() == Answer(city="Lahore")
+    retry_messages = providers["groq"].received[1]
+    assert "did not match the required JSON schema" in retry_messages[-1].content
+    assert "city" in retry_messages[-1].content  # the validation error names the field
+
+
+async def test_invalid_twice_raises(providers):
+    providers["groq"].results = [invalid(), invalid()]
+    with pytest.raises(llm.LLMError):
+        await call()
+
+
+async def test_rate_limit_falls_back_to_gemini(providers):
+    providers["groq"].results = [rate_limited()]
+    providers["gemini"].results = [ok("Karachi")]
+    assert await call() == Answer(city="Karachi")
+
+
+async def test_rate_limit_without_gemini_key_raises(providers, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", SecretStr(""))
+    providers["groq"].results = [rate_limited()]
+    with pytest.raises(llm.LLMError):
+        await call()
+
+
+async def test_both_providers_down_raises(providers):
+    providers["groq"].results = [rate_limited()]
+    providers["gemini"].results = [RuntimeError("503")]
+    with pytest.raises(llm.LLMError):
+        await call()
+
+
+@pytest.mark.llm
+async def test_gemini_fallback_really_answers(monkeypatch):
+    """Forces the Groq path to fail so the real Gemini model answers."""
+    monkeypatch.setattr(llm, "_groq_chat", lambda model, schema: FakeChat([rate_limited()]))
+    answer = await llm.structured_call(Answer, "Answer in JSON.", "What is the capital of France?")
+    assert "paris" in answer.city.lower()

@@ -3,7 +3,7 @@
 Total budget: ~14 hours. **Cut line: hour 10.5.** Anything not working by then goes into the decision doc as "not finished".
 Rule: every milestone ends with a working app, passing tests and a git commit.
 
-**Current milestone: 3**
+**Current milestone: 4**
 
 ---
 
@@ -29,10 +29,11 @@ Rule: every milestone ends with a working app, passing tests and a git commit.
 - Skipped (not needed): splitting sections over ~400 tokens. Largest measured chunk is 236 tokens
 - **Accept:** unit tests for chunking; eval script shows the right sections for "retail inventory timeline" etc.; restarting does not duplicate chunks.
 
-## M3: Intake agent (≈1.5h)
-- [ ] `models.ClientProfile` (field value + status + evidence quotes; industry from the fixed list)
-- [ ] `llm.py`: Groq structured output, retry on validation error, Gemini fallback
-- [ ] `intake.py`
+## M3: Intake agent (≈1.5h) ✅
+- [x] `models.ClientProfile` (field value + status + evidence quotes; industries: a list from the fixed vocabulary, primary first)
+- [x] `llm.py`: Groq structured output, retry on validation error, Gemini fallback
+- [x] `intake.py` (+ code-side quote check; open questions built by code)
+- [x] Slack: Intake runs after upload, profile saved, short summary posted
 - **Accept:** on the sample transcript, budget and timeline are `conflicting` with both quotes; shipping software is `missing`.
 
 ## M4: Research + Writer + DOCX → Slack (≈2.5h): MINIMUM WORKING SYSTEM
@@ -68,3 +69,4 @@ _One line per session: date, milestone, what was done, what is next._
 - 2026-12-14: M0: project scaffolded, design finalised in README.
 - 2026-12-14: M1: Slack round trip + schema done. Live check passed ("Got the Brightline Retail Group transcript (1,038 words)" + DB row). User testing found duplicate-content and too-short uploads; these and 12 more gaps are listed in README §9 (not built). Next: M2 ingestion + retrieval.
 - 2026-12-14: M2: ingestion + retrieval done. 70 proposal sections indexed; second start embeds 0, no duplicates; eval hit rate 9/10 (miss: chat-style question, so Research must write search queries). Transcripts indexed on upload. Next: M3 Intake agent.
+- 2026-12-14: M3: Intake agent done. Live in Slack: budget + timeline conflicting with both quotes, shipping software missing, industry [retail, distribution], one Groq call (~7 s). Quote check caught paraphrased quotes on early runs; prompt fixed. Gemini fallback tested live. Next: M4 Research + Writer + DOCX.

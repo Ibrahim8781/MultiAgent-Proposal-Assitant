@@ -94,3 +94,25 @@ Format: date, decision, why, what we gave up.
 
 ### 2026-12-14: Startup stops if proposal ingestion fails; model cached in `.cache/`
 - **Why:** without the knowledge base the bot cannot write proposals, so failing loudly at startup beats a bot that looks healthy but can't work. The model is downloaded once into the project's `.cache/fastembed` (git-ignored) instead of a Windows temp folder that gets cleaned.
+
+### 2026-12-14: Every client fact = value + status + verbatim quotes + note
+- **Why:** "don't guess" becomes checkable. A conflict keeps every version with who said it (budget: $50k CEO vs $120k ops manager) instead of collapsing into one number. Integrations and constraints are lists of named facts, so "shipping software: missing" sits next to "QuickBooks: present".
+- **Gave up:** a flatter, smaller profile. The schema is ~2K tokens of every Intake call.
+
+### 2026-12-14: Quotes verified by code; unverifiable quotes dropped, fact kept as "unverified"
+- **Why:** an LLM can invent a quote and still sound confident. Matching ignores case, punctuation and spacing, and needs whole words. A fact left with no quote stays in the profile but becomes an open question ("unverified"), so it is checked by a person, not silently trusted or silently lost. User's choice over retrying the LLM (costs tokens; a paraphrase is not a reason to fail).
+- **Seen live:** the model paraphrased some quotes on early runs; the check dropped them. Prompt now says quotes are checked word for word and header facts quote the header ("Transcript header" as speaker). After that, 0 drops.
+- **Gave up:** the speaker name is not verified, only the words.
+
+### 2026-12-14: Open questions built by code, not by the LLM
+- **Why:** derived from the statuses (missing, conflicting, unverified, empty industry), so none can be skipped or invented. Free and unit-tested.
+
+### 2026-12-14: Industry is a list from the fixed vocabulary, primary first
+- **Why:** user's choice. A company can span two (Brightline: retail, distribution); the list can be passed straight into the search's `industries` filter, which already uses `industry = ANY(...)`.
+
+### 2026-12-14: Groq strict JSON schema; one validation retry; Gemini only on "unavailable"
+- **Why:** strict mode makes Groq generate only schema-shaped output (constrained decoding, gpt-oss models). Pydantic still validates everything, because the Gemini fallback has no strict mode. Groq's own client already retries 429/5xx twice, honouring `retry-after` up to 60 s, so we don't write backoff ourselves. Gemini is tried only for rate limit, connection and server errors; a 400 (bad request) is a bug and is raised, not hidden.
+- **Gave up:** a daily-limit 429 waits longer than 60 s, so it goes straight to Gemini.
+
+### 2026-12-14: Intake runs on upload in M3 and posts a summary
+- **Why:** user's choice. The milestone is visible in Slack now (receipt → "Reading the call…" → facts + open questions) instead of only in a test. Costs one LLM call per upload (~4–5K tokens). The summary escapes `&`, `<`, `>` now, because it repeats client text; the older replies are escaped in M6.

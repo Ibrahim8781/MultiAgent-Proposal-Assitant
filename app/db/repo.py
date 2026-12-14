@@ -8,7 +8,10 @@ from uuid import UUID
 
 from pgvector.psycopg import register_vector_async
 from psycopg import AsyncConnection
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
+
+from app.models import ClientProfile, TranscriptText
 
 logger = logging.getLogger(__name__)
 
@@ -88,3 +91,38 @@ async def save_transcript(
         row = await cursor.fetchone()
         assert row is not None
         return row[0]
+
+
+async def list_transcripts(pool: AsyncConnectionPool, session_id: UUID) -> list[TranscriptText]:
+    """Every transcript in the session, oldest first (Intake reads them all)."""
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "SELECT filename, text FROM transcripts WHERE session_id = %s ORDER BY created_at",
+            (session_id,),
+        )
+        rows = await cursor.fetchall()
+    return [TranscriptText(filename=filename, text=text) for filename, text in rows]
+
+
+async def save_client_profile(
+    pool: AsyncConnectionPool, session_id: UUID, profile: ClientProfile
+) -> None:
+    """Store the latest profile. The client name is set only when the company is known."""
+    client_name = profile.company.value if profile.company.status == "present" else None
+    async with pool.connection() as conn:
+        await conn.execute(
+            "UPDATE sessions SET client_profile = %s, "
+            "client_name = COALESCE(%s, client_name), updated_at = now() WHERE id = %s",
+            (Jsonb(profile.model_dump(mode="json")), client_name, session_id),
+        )
+
+
+async def load_client_profile(pool: AsyncConnectionPool, session_id: UUID) -> ClientProfile | None:
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "SELECT client_profile FROM sessions WHERE id = %s", (session_id,)
+        )
+        row = await cursor.fetchone()
+    if row is None or row[0] is None:
+        return None
+    return ClientProfile.model_validate(row[0])

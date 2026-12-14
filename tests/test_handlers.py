@@ -1,6 +1,8 @@
 import pytest
 
-from app.slack.handlers import classify_message, upload_receipt
+from app.models import NamedFact, Quote
+from app.slack.handlers import classify_message, escape_slack, intake_summary, upload_receipt
+from tests.test_intake import fact, make_profile
 
 HUMAN = {"channel": "C1", "user": "U1"}
 
@@ -36,3 +38,32 @@ def test_upload_receipt_falls_back_to_filename():
 
 def test_upload_receipt_singular_word():
     assert upload_receipt("call.txt", None, 1) == "Got transcript `call.txt` (1 word)."
+
+
+def test_escape_slack_neutralises_mentions():
+    assert escape_slack("<!channel> & co") == "&lt;!channel&gt; &amp; co"
+
+
+def test_intake_summary_lists_open_questions_and_escapes_client_text():
+    profile = make_profile(
+        company=fact(value="<!channel> Corp", quotes=[Quote(speaker="-", text="x")]),
+        budget=fact(
+            "conflicting", "$50k (Marcus) vs $120k (Jenny)", [Quote(speaker="J", text="x")]
+        ),
+        integrations=[
+            NamedFact(
+                name="Shipping software",
+                value=None,
+                status="missing",
+                quotes=[],
+                note="Not chosen yet.",
+            )
+        ],
+    )
+    summary = intake_summary(profile)
+    assert summary.splitlines() == [
+        "*Client facts for &lt;!channel&gt; Corp*: 4 confirmed, 2 to check.",
+        "Industry: retail, distribution",
+        "• Conflicting: *Budget*: $50k (Marcus) vs $120k (Jenny)",
+        "• Missing: *Shipping software*: Not chosen yet.",
+    ]

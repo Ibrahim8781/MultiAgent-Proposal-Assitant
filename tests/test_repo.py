@@ -48,3 +48,29 @@ async def test_save_transcript_same_file_keeps_one_row(pool):
     finally:
         # ON DELETE CASCADE removes the transcript too.
         await delete_rows(pool, "DELETE FROM sessions WHERE slack_channel_id = %s", channel_id)
+
+
+async def test_client_profile_round_trip_sets_client_name(pool):
+    from tests.test_intake import make_profile
+
+    channel_id = f"CTEST{uuid.uuid4().hex[:8]}"
+    try:
+        session_id = await repo.get_or_create_session(pool, channel_id)
+        await repo.save_transcript(pool, session_id, "F1", "one.txt", "first", 1)
+        await repo.save_transcript(pool, session_id, "F2", "two.txt", "second", 1)
+        assert [t.filename for t in await repo.list_transcripts(pool, session_id)] == [
+            "one.txt",
+            "two.txt",
+        ]
+        assert await repo.load_client_profile(pool, session_id) is None
+
+        profile = make_profile()
+        await repo.save_client_profile(pool, session_id, profile)
+        assert await repo.load_client_profile(pool, session_id) == profile
+        async with pool.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT client_name FROM sessions WHERE id = %s", (session_id,)
+            )
+            assert await cursor.fetchone() == ("Brightline",)
+    finally:
+        await delete_rows(pool, "DELETE FROM sessions WHERE slack_channel_id = %s", channel_id)
