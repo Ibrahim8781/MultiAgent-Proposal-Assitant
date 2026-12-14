@@ -11,7 +11,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from app.models import ClientProfile, TranscriptText
+from app.models import ClientProfile, Proposal, TranscriptText
 
 logger = logging.getLogger(__name__)
 
@@ -126,3 +126,30 @@ async def load_client_profile(pool: AsyncConnectionPool, session_id: UUID) -> Cl
     if row is None or row[0] is None:
         return None
     return ClientProfile.model_validate(row[0])
+
+
+async def save_proposal_version(
+    pool: AsyncConnectionPool,
+    session_id: UUID,
+    proposal: Proposal,
+    chunk_ids: list[UUID],
+    change_note: str | None = None,
+) -> int:
+    """Store a new draft version (previous ones are kept) and return its number. The whole
+    proposal JSON (title, client, sections) goes in `sections`; DOCX files are never stored."""
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "INSERT INTO proposal_versions (session_id, version, sections, change_note, chunk_ids) "
+            "SELECT %(session_id)s, COALESCE(MAX(version), 0) + 1, %(sections)s, %(note)s, "
+            "%(chunk_ids)s FROM proposal_versions WHERE session_id = %(session_id)s "
+            "RETURNING version",
+            {
+                "session_id": session_id,
+                "sections": Jsonb(proposal.model_dump(mode="json")),
+                "note": change_note,
+                "chunk_ids": chunk_ids,
+            },
+        )
+        row = await cursor.fetchone()
+        assert row is not None
+        return row[0]

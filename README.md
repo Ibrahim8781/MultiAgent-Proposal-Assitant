@@ -29,10 +29,10 @@ Slack message ──► Router ─ question ────────► Research
 |---|---|---|---|
 | **Router** | Work out what the user wants | Plain code for file uploads and button clicks. A small LLM call only for free text: `question` / `change_request` / `other`. | 0–1 (small model) |
 | **Intake** | Turn transcripts into structured client facts | Extracts company, industry, problem, goals, budget, timeline, stakeholders, integrations, constraints. **Every field has a status** (`present` / `missing` / `conflicting`) **and a supporting quote**. Code checks each quote really is in the transcript; a fact left without one is flagged "unverified". | 1 |
-| **Research** | Find evidence in the knowledge base | **Tool calling:** the LLM is given `search_past_proposals(query, section_type?, industry?)` and `search_transcript(query)` and decides which searches to run. The code runs them. For a question, it answers from what it found and quotes the source. | 1 |
+| **Research** | Find evidence in the knowledge base | **Tool calling:** the LLM is given `search_past_proposals(query, section_type?, industry?)` and `search_transcript(query)` and decides which searches to run. The code runs them. Groq's gpt-oss models ask for **one search per reply** (no parallel tool calls), so it is a small loop: after each search the model sees a short summary of the hits (client, heading, score, first words) and picks the next search or stops. Code guards: **at most 5 searches**, repeated or invalid searches are skipped and still counted, and hitting the cap never fails the run. The Writer gets the **full text** of the best hits (up to 6 proposal sections + 3 parts of the call). For a question, it answers from what it found and quotes the source. Runs on the small `gpt-oss-20b`, whose rate limit is separate from the Writer's. | up to 5 small (~1K tokens each) |
 | **Writer** | Write or revise the proposal | **New proposal:** decides the outline (from the structure of similar past proposals), then drafts every section in one structured output. **Revision:** returns only the sections that change, matched by ID. | 1 |
 
-**A new proposal costs about 4 LLM calls.** That satisfies "no single LLM call does everything" and still fits the free-tier rate limits.
+**A new proposal costs 1 Intake + up to 5 small Research + 1 Writer calls, about 13–17K tokens** (measured, see DECISIONS.md). That satisfies "no single LLM call does everything" and still fits the free-tier limits: the main model handles ~20 proposals a day, and Research uses a different model with its own limit.
 
 **Required sections are checked by code, not hardcoded in the prompt.** The Writer chooses the structure. Afterwards, the code checks that the cover, executive summary, solution, timeline, budget and next steps all exist. If one is missing, the Writer gets one retry with the error. This meets "don't hardcode the proposal structure; the agent must reason about it" without risking an incomplete proposal.
 
@@ -46,7 +46,7 @@ Slack message ──► Router ─ question ────────► Research
 1. Bot replies within 3 seconds: *"Reading your transcript…"*. The work continues in the background.
 2. The transcript is saved, split into chunks, and embedded.
 3. **Intake** → client profile. Missing or conflicting facts become **open questions**.
-4. **Research** → finds the most similar past proposals and their relevant sections.
+4. **Research** → searches the past proposals (and the call) and keeps the most relevant sections. The log lists every search and which chunks went to the Writer; Slack shows "Based on: <past proposals>" under the document.
 5. **Writer** → plans the outline and drafts the sections → the code checks the required sections.
 6. DOCX is rendered and uploaded as `Brightline_Proposal_v1.docx`, together with the open questions and an **[Approve]** button.
 
@@ -178,7 +178,7 @@ The test transcript contains deliberate contradictions. The system surfaces them
 | Runtime | **Docker for the DB only**; the app runs with `uv` | pgvector comes pre-installed (hard to set up on Windows); reviewers get an identical DB | Local Postgres | pgvector install pain; "works on my machine" |
 | Web framework | **FastAPI** | Async (the app mostly waits on network calls), uses the same Pydantic models, health endpoint | Flask | Synchronous by default, no built-in validation |
 | Slack | **Bolt, Socket Mode**, inside FastAPI | No public URL needed, so the demo and setup are reliable | HTTP Events API | Needs a tunnel locally; it is the switch for a multi-instance deployment |
-| LLM | **Groq `gpt-oss-120b`** (router: `gpt-oss-20b`), behind one interface, **Gemini fallback** | Free and fast; the provider can be swapped in config | One paid provider | Unnecessary for ~4 calls per proposal |
+| LLM | **Groq `gpt-oss-120b`** (router and Research: `gpt-oss-20b`), behind one interface, **Gemini fallback** when Groq is unavailable, the request is too large (413), or Groq rejects its own JSON | Free and fast; the provider can be swapped in config | One paid provider | Unnecessary for ~7 calls per proposal |
 | Embeddings | **fastembed `bge-small-en-v1.5`**, local | Free, no rate limits, client text stays local, light install | sentence-transformers | Same model, but requires PyTorch (large and slow on Windows) |
 | | | | API embeddings | Another key and rate limit, and client data leaves the machine |
 | Proposal storage | **JSON sections → DOCX rendered on demand** | Exact section edits, version history, no files stored | Regenerate the whole doc / edit the DOCX in place | Breaks the section-only requirement / fragile XML editing |
@@ -191,7 +191,7 @@ The test transcript contains deliberate contradictions. The system surfaces them
 
 | Not built | Why | Next step |
 |---|---|---|
-| Reviewer agent (fact-checks the draft) | Extra LLM calls under a tight free-tier budget | Check every number in the draft against the intake profile |
+| Reviewer agent (fact-checks the draft) | Extra LLM calls under a tight free-tier budget | Check every number in the draft against the intake profile. Seen in testing: the Writer offered "support at $2,400/month", a price taken from a past proposal, not from this client's call |
 | Automatic cross-section consistency | Scope | Today the bot *flags* which sections a budget change may affect |
 | Reading manual DOCX edits back in | Scope | Parse the re-uploaded DOCX into sections |
 | Resuming jobs after a crash | Needs a job queue | Persistent job queue |
@@ -253,6 +253,6 @@ curl http://127.0.0.1:8000/health   # {"status":"ok","database":true}
 | 1 | Slack round trip + DB schema | Upload a file → bot replies | ✅ |
 | 2 | Ingestion + retrieval | Test queries return the right sections; filters and fallback work | ✅ |
 | 3 | Intake agent | Flags the budget and timeline conflicts on the sample transcript | ✅ |
-| 4 | Research + Writer + DOCX delivery | **Upload → DOCX arrives in Slack** (minimum working system) | ⏳ |
+| 4 | Research + Writer + DOCX delivery | **Upload → DOCX arrives in Slack** (minimum working system) | ✅ |
 | 5 | Router, questions, section revisions, approval | Change request → revised DOCX, other sections unchanged | ⏳ |
 | 6 | Edge cases, tests, decision doc, demo | Fresh clone runs end to end | ⏳ |

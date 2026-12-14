@@ -116,3 +116,46 @@ Format: date, decision, why, what we gave up.
 
 ### 2026-12-14: Intake runs on upload in M3 and posts a summary
 - **Why:** user's choice. The milestone is visible in Slack now (receipt → "Reading the call…" → facts + open questions) instead of only in a test. Costs one LLM call per upload (~4–5K tokens). The summary escapes `&`, `<`, `>` now, because it repeats client text; the older replies are escaped in M6.
+
+### 2026-12-14: Research is a capped tool-calling loop, not one call
+- **Why:** Groq's docs list no parallel tool calls for gpt-oss-120b/20b, so one reply can ask for only one search. User's choice over "one tool taking a list of searches" (really structured output wearing a tool's name) and "Research on Gemini" (backup provider on the normal path).
+- **Guards (in code):** at most 5 searches, then continue with what was found (never fail on the cap); a repeated search (same tool, query, filters, ignoring case and spacing) is skipped and counted; invalid tool arguments are validated with Pydantic, skipped and counted. If no past-proposal section was found at all, one fallback search by the client's problem runs, so the Writer always has examples.
+- **Small turns:** between searches the model sees only a short summary (client, heading, score, first 120 characters). The full text of the best hits goes to the Writer, not back into the loop.
+- **Model:** `gpt-oss-20b`, which has its own rate limit, so Research doesn't eat the Writer's tokens per minute.
+- **Measured:** 5 searches, 1.0–1.9K tokens per turn, ~6.5K in total, ~5 s.
+- **Gave up:** the README's "1 LLM call" for Research.
+
+### 2026-12-14: The new-proposal path is a LangGraph StateGraph already in M4
+- **Why:** user's choice. If M5 is cut, the submission must still use LangGraph as the README promises. A straight line: intake → research → writer → save → render; M5 only adds the Router in front. Nodes close over the database pool, so the state holds plain data, and there is no checkpointer (see "Memory" above).
+- **Slack progress:** the handler streams the graph (`stream_mode="updates"`) and posts a message as each step finishes.
+
+### 2026-12-14: Required sections live in code only; the Writer plans the outline
+- **Why:** the brief forbids a hardcoded structure. The Writer's prompt names no sections (a unit test checks this); it plans the outline from the past proposals it is shown. `ProposalDraft` checks that the sections' `section_types` cover executive summary, solution, timeline, budget and next steps. A missing one is a validation error, which LangChain reports as a parsing error, so the usual single retry (with the error naming what is missing) applies.
+- **A section can cover several types** ("Timeline and Cost" → timeline + budget), as in the chunks. The cover page is built by code.
+- **Section IDs come from code** (slug of the title, made unique), not from the LLM, because M5 replaces sections by ID.
+
+### 2026-12-14: Gemini also takes the request when Groq rejects its own JSON (400 json_validate_failed)
+- **Found live:** in strict mode Groq checks the answer itself. About 3 in 8 Writer answers (and one Intake answer) came back as a 400 `json_validate_failed`; the rejected text had broken quote escaping. It is not size: successful Writer calls use ~4.7K tokens.
+- **Why Gemini, not a second Groq try:** with a ~35% rejection rate, two Groq tries would both fail about 1 time in 7. Tested by forcing it: Gemini wrote a valid 6-section proposal in 6 s.
+- **Rule now:** Gemini gets the request when Groq is unavailable (429/5xx/connection), the request is too large on its own (413, decided in planning), or Groq rejects its own answer. Every other 400 is still raised as a bug.
+- **Gave up:** a proposal is sometimes written by the backup model.
+
+### 2026-12-14: The Writer gets the profile without the evidence quotes
+- **Why:** keeps the Writer's request small (~1.7–2.4K tokens in), well under Groq's 8K tokens per minute. The quotes are already verified by code and stored.
+- **Gave up:** the Writer can't quote the client word for word (the question flow in M5 can).
+
+### 2026-12-14: "To be confirmed" is an inline `[TBC: …]` marker, highlighted yellow by the renderer
+- **Why:** the Writer marks unknowns where they occur; the renderer (pure code) turns each marker into a bold, yellow "To be confirmed: …", the look of a reviewer's highlighter (user's choice). The bare `[TBC]` the Writer sometimes writes is caught too.
+- **Gave up:** a marker written another way ("TBC" without brackets) is not highlighted.
+
+### 2026-12-14: Delivery waits until Slack shows the file
+- **Found live:** `files_upload_v2` returns before Slack posts the file, so the open questions appeared above the document. The handler now checks `files.info` every 0.5 s (up to 5 s) until the file is shared in the channel, then posts the questions and the [Approve] button.
+
+### 2026-12-14: Tokens per proposal (measured, M4)
+- **Slack run (sample transcript):** Intake 3.0K (Gemini, after Groq rejected its JSON), Research 6.5K over 5 turns (gpt-oss-20b), Writer 3.9K. **About 13.5K tokens**, plus the rejected Groq attempt, which Groq doesn't report. Upload → DOCX in **30 s**.
+- **Test run:** Intake 6.5K (2.9K out, mostly reasoning), Research 6.2K, Writer 4.6K: **about 17K**, 69 s.
+- **Budget:** gpt-oss-120b's 200K tokens a day covers about 20 proposals (Intake + Writer ≈ 7–11K each); Research uses gpt-oss-20b's separate budget.
+
+### 2026-12-14: Different-company uploads stay in M6
+- **Seen live:** a Northstar Health transcript uploaded in Brightline's channel joined Brightline's session; Intake read both, kept Brightline as the client, and the bot drafted Brightline v2. The Northstar call was silently ignored (v2 contains none of it).
+- **Decision:** user's choice to keep the plan: "new upload with a draft → summary + [Regenerate]" stays in M5, the different-company warning (E10) stays in M6. Until then: one channel per client.

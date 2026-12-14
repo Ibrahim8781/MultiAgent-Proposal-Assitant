@@ -1,7 +1,19 @@
 import pytest
 
 from app.models import NamedFact, Quote
-from app.slack.handlers import classify_message, escape_slack, intake_summary, upload_receipt
+from app.slack.handlers import (
+    classify_message,
+    delivery_comment,
+    escape_slack,
+    intake_summary,
+    is_shared_in,
+    open_questions_text,
+    progress_message,
+    proposal_filename,
+    review_blocks,
+    upload_receipt,
+)
+from tests.proposal_fixtures import chunk, make_proposal, research_result
 from tests.test_intake import fact, make_profile
 
 HUMAN = {"channel": "C1", "user": "U1"}
@@ -44,8 +56,8 @@ def test_escape_slack_neutralises_mentions():
     assert escape_slack("<!channel> & co") == "&lt;!channel&gt; &amp; co"
 
 
-def test_intake_summary_lists_open_questions_and_escapes_client_text():
-    profile = make_profile(
+def profile_with_open_questions():
+    return make_profile(
         company=fact(value="<!channel> Corp", quotes=[Quote(speaker="-", text="x")]),
         budget=fact(
             "conflicting", "$50k (Marcus) vs $120k (Jenny)", [Quote(speaker="J", text="x")]
@@ -60,10 +72,64 @@ def test_intake_summary_lists_open_questions_and_escapes_client_text():
             )
         ],
     )
-    summary = intake_summary(profile)
-    assert summary.splitlines() == [
+
+
+def test_intake_summary_counts_and_escapes_client_text():
+    assert intake_summary(profile_with_open_questions()).splitlines() == [
         "*Client facts for &lt;!channel&gt; Corp*: 4 confirmed, 2 to check.",
         "Industry: retail, distribution",
+    ]
+
+
+def test_open_questions_text_lists_each_question():
+    assert open_questions_text(profile_with_open_questions()).splitlines()[1:] == [
         "• Conflicting: *Budget*: $50k (Marcus) vs $120k (Jenny)",
         "• Missing: *Shipping software*: Not chosen yet.",
     ]
+
+
+def test_open_questions_text_when_none():
+    assert open_questions_text(make_profile()).startswith("No open questions")
+
+
+def test_progress_messages_for_intake_and_research_only():
+    research = research_result(chunk(client="A"), chunk(client="B"), chunk(source="transcript"))
+    research.searches = []
+    assert "Searching past proposals" in progress_message("intake", {"profile": make_profile()})
+    assert progress_message("research", {"research": research}) == (
+        "Ran 0 searches: 2 relevant sections from 2 past proposals, 1 parts of the call.\n"
+        "Writing the proposal…"
+    )
+    assert progress_message("render", {"docx": b""}) is None
+
+
+def test_proposal_filename_is_safe():
+    assert (
+        proposal_filename("Brightline Retail Group", 1)
+        == "Brightline_Retail_Group_Proposal_v1.docx"
+    )
+    assert proposal_filename("A/B & Co.", 2) == "A_B_Co_Proposal_v2.docx"
+    assert proposal_filename("!!!", 1) == "Client_Proposal_v1.docx"
+
+
+def test_delivery_comment_names_the_source_proposals():
+    research = research_result(chunk(client="Northgate"), chunk(client="<Cornerstone>"))
+    comment = delivery_comment(make_proposal(), 1, research)
+    assert comment == (
+        "Draft v1 of the proposal for Brightline Retail Group.\n"
+        "Based on: Northgate, &lt;Cornerstone&gt;."
+    )
+
+
+def test_review_blocks_have_questions_and_approve_button():
+    blocks = review_blocks(profile_with_open_questions(), 2)
+    assert "Shipping software" in blocks[0]["text"]["text"]
+    button = blocks[1]["elements"][0]
+    assert button["action_id"] == "approve_proposal" and button["value"] == "2"
+
+
+def test_is_shared_in_public_or_private_channel():
+    assert is_shared_in({"shares": {"public": {"C1": [{"ts": "1"}]}}}, "C1")
+    assert is_shared_in({"shares": {"private": {"D1": [{"ts": "1"}]}}}, "D1")
+    assert not is_shared_in({"shares": {"public": {"C2": []}}}, "C1")
+    assert not is_shared_in({}, "C1")

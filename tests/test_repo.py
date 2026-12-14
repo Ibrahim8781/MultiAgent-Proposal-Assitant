@@ -6,6 +6,8 @@ import uuid
 import pytest
 
 from app.db import repo
+from app.models import Proposal
+from tests.proposal_fixtures import make_proposal
 
 pytestmark = pytest.mark.db
 
@@ -72,5 +74,26 @@ async def test_client_profile_round_trip_sets_client_name(pool):
                 "SELECT client_name FROM sessions WHERE id = %s", (session_id,)
             )
             assert await cursor.fetchone() == ("Brightline",)
+    finally:
+        await delete_rows(pool, "DELETE FROM sessions WHERE slack_channel_id = %s", channel_id)
+
+
+async def test_save_proposal_version_numbers_versions_and_keeps_json(pool):
+    channel_id = f"CTEST{uuid.uuid4().hex[:8]}"
+    chunk_id = uuid.uuid4()
+    try:
+        session_id = await repo.get_or_create_session(pool, channel_id)
+        proposal = make_proposal()
+        assert await repo.save_proposal_version(pool, session_id, proposal, [chunk_id]) == 1
+        assert await repo.save_proposal_version(pool, session_id, proposal, []) == 2
+        async with pool.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT sections, chunk_ids, status FROM proposal_versions "
+                "WHERE session_id = %s AND version = 1",
+                (session_id,),
+            )
+            sections, chunk_ids, status = await cursor.fetchone()
+        assert Proposal.model_validate(sections) == proposal
+        assert chunk_ids == [chunk_id] and status == "draft"
     finally:
         await delete_rows(pool, "DELETE FROM sessions WHERE slack_channel_id = %s", channel_id)

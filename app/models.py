@@ -2,10 +2,11 @@
 The contracts between agents.
 """
 
-from typing import Literal
+from datetime import date
+from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # One fixed list, used by proposal metadata, Intake and search filters, so an industry filter
 # always matches ("Retail" vs "retail & e-commerce" would silently return nothing).
@@ -151,6 +152,19 @@ class ClientProfile(BaseModel):
         labelled += [(item.name, item) for item in self.constraints]
         return labelled
 
+    def summary_text(self) -> str:
+        """Compact text for agent prompts: values, statuses and notes, without the evidence
+        quotes (verified and stored already; leaving them out keeps requests small)."""
+        lines = [f"Industries: {', '.join(self.industries) or 'unknown'}"]
+        for topic, fact in self.facts():
+            line = f"{topic} [{fact.status}]: {fact.value or 'not stated'}"
+            if fact.note:
+                line += f" (note: {fact.note})"
+            lines.append(line)
+        people = [f"{p.name} ({p.role or 'role not stated'})" for p in self.stakeholders]
+        lines.append(f"Stakeholders: {', '.join(people) or 'not stated'}")
+        return "\n".join(lines)
+
     def open_questions(self) -> list[OpenQuestion]:
         """Missing, conflicting and unverified facts, built by code so none can be skipped."""
         questions = [
@@ -191,3 +205,151 @@ class TranscriptText(BaseModel):
 class IntakeInput(BaseModel):
     session_id: UUID | None
     transcripts: list[TranscriptText]
+
+
+# --- Research: tool arguments and evidence ----------------------------------------------------
+# The tool argument models double as tool definitions for the LLM: the title is the tool name,
+# the docstring its description.
+
+
+class SearchPastProposals(BaseModel):
+    """Search sections of past proposals by meaning. Use it to see how similar problems were
+    solved, scoped, scheduled and priced."""
+
+    model_config = ConfigDict(title="search_past_proposals")
+
+    query: str = Field(
+        description="A short search phrase describing the content wanted, not a question."
+    )
+    section_type: SectionType | None = Field(
+        default=None, description="Only sections of this type. Leave empty to search all."
+    )
+    industry: Industry | None = Field(
+        default=None, description="Only proposals from this industry. Leave empty for all."
+    )
+
+
+class SearchTranscript(BaseModel):
+    """Search this client's discovery-call transcripts by meaning."""
+
+    model_config = ConfigDict(title="search_transcript")
+
+    query: str = Field(
+        description="A short search phrase describing the content wanted, not a question."
+    )
+
+
+class SearchRecord(BaseModel):
+    """One search the Research agent asked for: what it ran and how many hits it got."""
+
+    tool: str
+    query: str
+    section_type: SectionType | None = None
+    industry: Industry | None = None
+    hit_count: int
+
+
+class ResearchInput(BaseModel):
+    session_id: UUID
+    profile: ClientProfile
+
+
+class ResearchResult(BaseModel):
+    """The evidence handed to the Writer: full chunk text, best first, plus the search trail."""
+
+    searches: list[SearchRecord]
+    proposal_chunks: list[RetrievedChunk]
+    transcript_chunks: list[RetrievedChunk]
+
+    def source_proposals(self) -> list[str]:
+        """Past-proposal clients the evidence came from, in order of first appearance."""
+        return list(dict.fromkeys(chunk.client or "unknown" for chunk in self.proposal_chunks))
+
+    def chunk_ids(self) -> list[UUID]:
+        return [chunk.id for chunk in self.proposal_chunks + self.transcript_chunks]
+
+
+# --- Writer: the proposal as data ------------------------------------------------------------
+# Sent to the LLM as a strict JSON schema (all fields required, "may be empty" = None or []).
+# One flat Block model instead of a union of three: simpler for strict structured output.
+
+# Checked by code after the Writer answers; deliberately not listed in the Writer's prompt, so
+# the agent plans the outline itself (the brief forbids a hardcoded structure). The cover page is
+# rendered by code from the proposal's title and client.
+REQUIRED_SECTION_TYPES: tuple[SectionType, ...] = (
+    "executive_summary",
+    "solution",
+    "timeline",
+    "budget",
+    "next_steps",
+)
+
+BlockKind = Literal["paragraph", "bullets", "table"]
+
+
+class Block(BaseModel):
+    kind: BlockKind
+    text: str | None = Field(description="The paragraph text. Null unless kind is paragraph.")
+    items: list[str] = Field(description="Bullet points. Empty unless kind is bullets.")
+    rows: list[list[str]] = Field(
+        description="Table rows, the first row is the header. Empty unless kind is table."
+    )
+
+    @model_validator(mode="after")
+    def has_content_for_kind(self) -> Self:
+        if self.kind == "paragraph" and not (self.text or "").strip():
+            raise ValueError("a paragraph block needs text")
+        if self.kind == "bullets" and not self.items:
+            raise ValueError("a bullets block needs items")
+        if self.kind == "table" and len(self.rows) < 2:
+            raise ValueError("a table block needs a header row and at least one data row")
+        return self
+
+
+class DraftSection(BaseModel):
+    title: str
+    section_types: list[SectionType] = Field(
+        description="What the section covers; a section may cover several topics."
+    )
+    blocks: list[Block]
+
+
+class ProposalDraft(BaseModel):
+    """What the Writer returns. Section IDs are added by code afterwards."""
+
+    title: str = Field(description="The proposal title, e.g. 'Proposal: Inventory Platform'.")
+    sections: list[DraftSection]
+
+    @model_validator(mode="after")
+    def has_required_sections(self) -> Self:
+        covered = {section_type for s in self.sections for section_type in s.section_types}
+        missing = [t for t in REQUIRED_SECTION_TYPES if t not in covered]
+        if missing:
+            raise ValueError(
+                f"no section has section_types {missing}. Every proposal must include sections "
+                f"covering: {', '.join(REQUIRED_SECTION_TYPES)}. Add the missing sections."
+            )
+        empty = [s.title for s in self.sections if not s.blocks]
+        if empty:
+            raise ValueError(f"sections without content: {empty}")
+        return self
+
+
+class ProposalSection(DraftSection):
+    id: str
+
+
+class Proposal(BaseModel):
+    """A proposal as stored in proposal_versions.sections and rendered to DOCX."""
+
+    title: str
+    client: str
+    prepared_by: str
+    prepared_on: date
+    sections: list[ProposalSection]
+
+
+class WriterInput(BaseModel):
+    session_id: UUID
+    profile: ClientProfile
+    research: ResearchResult

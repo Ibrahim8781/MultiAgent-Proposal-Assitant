@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     embedding_cache_dir: Path = PROJECT_ROOT / ".cache" / "fastembed"
     proposals_dir: Path = PROJECT_ROOT / "data" / "proposals"
 
+    # Shown on the proposal cover as "Prepared by" (the seed proposals use this name).
+    consultancy_name: str = "empowrd.ai"
+
     # A real transcript is ~6 KB; 1 MB leaves plenty of room and blocks accidental huge uploads.
     max_upload_bytes: int = 1_000_000
 

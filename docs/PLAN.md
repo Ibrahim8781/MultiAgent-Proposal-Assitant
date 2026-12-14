@@ -3,7 +3,7 @@
 Total budget: ~14 hours. **Cut line: hour 10.5.** Anything not working by then goes into the decision doc as "not finished".
 Rule: every milestone ends with a working app, passing tests and a git commit.
 
-**Current milestone: 4**
+**Current milestone: 5**
 
 ---
 
@@ -36,15 +36,16 @@ Rule: every milestone ends with a working app, passing tests and a git commit.
 - [x] Slack: Intake runs after upload, profile saved, short summary posted
 - **Accept:** on the sample transcript, budget and timeline are `conflicting` with both quotes; shipping software is `missing`.
 
-## M4: Research + Writer + DOCX → Slack (≈2.5h): MINIMUM WORKING SYSTEM
-- [ ] `research.py` with tool calling (`search_past_proposals`, `search_transcript`)
-- [ ] `writer.py`: outline + sections (blocks: paragraph/bullets/table); code validates required sections, one retry
-- [ ] `docx_renderer.py`: cover, headings, bullets, tables, "To be confirmed" styling
-- [ ] Save proposal_version v1; upload DOCX via `files_upload_v2`; post open questions + [Approve] button
-- **Accept:** upload transcript → DOCX arrives in Slack in < ~3 min. Measure tokens used per proposal (record in DECISIONS).
+## M4: Research + Writer + DOCX → Slack (≈2.5h): MINIMUM WORKING SYSTEM ✅
+- [x] `research.py` with tool calling (`search_past_proposals`, `search_transcript`): a loop capped at 5 searches (gpt-oss has no parallel tool calls)
+- [x] `writer.py`: outline + sections (blocks: paragraph/bullets/table); code validates required sections, one retry
+- [x] `docx_renderer.py`: cover, headings, bullets, tables, "To be confirmed" styling
+- [x] Save proposal_version v1; upload DOCX via `files_upload_v2`; post open questions + [Approve] button (button is a stub until M5)
+- [x] `graph.py`: LangGraph StateGraph, intake → research → writer → save → render (pulled forward from M5; M5 adds the Router in front)
+- **Accept:** upload transcript → DOCX arrives in Slack in < ~3 min. Measure tokens used per proposal (record in DECISIONS). Done: 30 s, ~13–17K tokens.
 
 ## M5: Router, questions, revisions, approval, new uploads (≈2h)
-- [ ] `router.py` (code rules + small LLM classifier); `graph.py` LangGraph wiring
+- [ ] `router.py` (code rules + small LLM classifier) in front of the existing graph, with branches for questions and change requests
 - [ ] Question flow (answer with quotes)
 - [ ] Revision flow: Writer returns changed sections only; code merges by ID → v(N+1) → DOCX
 - [ ] Approve button; new upload in a session with a draft → summary + [Regenerate]
@@ -70,3 +71,4 @@ _One line per session: date, milestone, what was done, what is next._
 - 2026-12-14: M1: Slack round trip + schema done. Live check passed ("Got the Brightline Retail Group transcript (1,038 words)" + DB row). User testing found duplicate-content and too-short uploads; these and 12 more gaps are listed in README §9 (not built). Next: M2 ingestion + retrieval.
 - 2026-12-14: M2: ingestion + retrieval done. 70 proposal sections indexed; second start embeds 0, no duplicates; eval hit rate 9/10 (miss: chat-style question, so Research must write search queries). Transcripts indexed on upload. Next: M3 Intake agent.
 - 2026-12-14: M3: Intake agent done. Live in Slack: budget + timeline conflicting with both quotes, shipping software missing, industry [retail, distribution], one Groq call (~7 s). Quote check caught paraphrased quotes on early runs; prompt fixed. Gemini fallback tested live. Next: M4 Research + Writer + DOCX.
+- 2026-12-14: M4: Research + Writer + DOCX done, wired as a LangGraph graph. Live in Slack: upload → DOCX in 30 s, "Based on: Northgate, Cornerstone", 3 yellow "To be confirmed" (budget, go-live, shipping), ~13.5K tokens. Found: gpt-oss has no parallel tool calls (Research became a capped loop); Groq rejects ~3/8 strict-JSON answers (now → Gemini); Slack posts files late (bot waits). A Northstar upload in Brightline's channel was ignored and Brightline v2 drafted: the planned M5/M6 items, kept where they are (user's choice). Next: M5 Router, questions, revisions, approval.

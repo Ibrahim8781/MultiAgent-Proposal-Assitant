@@ -102,6 +102,38 @@ async def test_both_providers_down_raises(providers):
         await call()
 
 
+async def test_request_too_large_for_groq_goes_to_gemini(providers):
+    response = httpx.Response(413, request=httpx.Request("POST", "https://api.groq.com"))
+    providers["groq"].results = [groq.APIStatusError("too large", response=response, body=None)]
+    providers["gemini"].results = [ok("Karachi")]
+    assert await call() == Answer(city="Karachi")
+
+
+async def test_bad_request_is_raised_not_hidden(providers):
+    response = httpx.Response(400, request=httpx.Request("POST", "https://api.groq.com"))
+    providers["groq"].results = [groq.BadRequestError("bad schema", response=response, body=None)]
+    with pytest.raises(groq.BadRequestError):
+        await call()
+
+
+async def test_answer_rejected_by_groq_strict_mode_goes_to_gemini(providers):
+    """Groq checks strict-mode answers itself and returns 400 json_validate_failed."""
+    response = httpx.Response(400, request=httpx.Request("POST", "https://api.groq.com"))
+    message = "Error code: 400 - {'error': {'code': 'json_validate_failed'}}"
+    providers["groq"].results = [groq.BadRequestError(message, response=response, body=None)]
+    providers["gemini"].results = [ok("Karachi")]
+    assert await call() == Answer(city="Karachi")
+
+
+async def test_tool_turn_falls_back_to_gemini(monkeypatch):
+    groq_fake, gemini_fake = FakeChat([rate_limited()]), FakeChat([AIMessage("done")])
+    monkeypatch.setattr(llm, "_groq_tools", lambda model, tools: groq_fake)
+    monkeypatch.setattr(llm, "_gemini_tools", lambda tools: gemini_fake)
+    monkeypatch.setattr(settings, "gemini_api_key", SecretStr("test-key"))
+    reply = await llm.tool_call_turn([], [Answer])
+    assert reply.content == "done"
+
+
 @pytest.mark.llm
 async def test_gemini_fallback_really_answers(monkeypatch):
     """Forces the Groq path to fail so the real Gemini model answers."""
