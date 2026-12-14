@@ -4,8 +4,11 @@ A Slack bot (multi-agent, RAG) that turns discovery-call transcripts into DOCX p
 **README.md is the design source of truth. docs/PLAN.md says what to build next.**
 
 ## Start of every session
-1. Read README.md (design), docs/PLAN.md (current milestone + session log), docs/DECISIONS.md.
+1. Read README.md (design), docs/PLAN.md (current milestone + session log), docs/DECISIONS.md,
+   docs/REQUIREMENTS.md (what the assessment demands and where each item is covered).
 2. Work on **the current milestone only**. Propose a plan before writing code.
+3. In the plan, name the requirement IDs (R/A/T/C/N/E) this milestone covers, and explain
+   every non-obvious choice as: *chose X, because Y, rejected Z because W*.
 
 ## Commands
 - Install deps: `uv sync`
@@ -25,6 +28,22 @@ A Slack bot (multi-agent, RAG) that turns discovery-call transcripts into DOCX p
 - `app/config.py`: **the only module that reads environment variables**
 - `app/models.py`: shared Pydantic models (the contracts between agents)
 - `data/proposals/`: seed proposals; `data/sample/`: test transcript
+
+## Allowed libraries (already installed; nothing else without asking)
+fastapi, uvicorn, slack-bolt (+ aiohttp for async Socket Mode), langgraph, langchain-groq,
+langchain-google-genai, psycopg (+ pool), pgvector, fastembed, python-docx, pydantic,
+pydantic-settings, plus the standard library. Dev: pytest, pytest-asyncio, ruff.
+No ORM (plain SQL in repo.py/store.py), no Celery, no Redis, no extra frameworks.
+
+## Code conventions (every module follows the same patterns)
+- **Async** for I/O (Slack, DB, LLM). Pure logic (chunking, rendering, merging) is plain sync functions.
+- Each agent module exposes **one public function**: `async def run(<typed input>) -> <Pydantic model>`.
+  Its prompt is a module-level constant in the same file. No class hierarchies for agents.
+- DB access: functions in `repo.py`/`store.py` taking an explicit connection or pool; parameterised SQL only.
+- Settings: `from app.config import settings`, never `os.environ`.
+- Logging: `logger = logging.getLogger(__name__)`; include `session_id` in messages where known.
+- Naming: snake_case functions, PascalCase models, descriptive names (no `data`, `tmp`, `util`).
+- No `utils.py` dumping ground: a helper lives in the module that uses it.
 
 ## Rules: keep it simple and production-grade
 - **Simplest thing that works.** No abstraction, base class or factory until a second real use exists.

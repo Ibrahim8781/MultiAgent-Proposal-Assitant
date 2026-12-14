@@ -1,0 +1,91 @@
+# Requirements traceability
+
+Every requirement from the assessment brief, where it is built, how we prove it, and its status.
+**Updated at every `/wrap-up`.** If a row can't be met, mark it ❌ and explain it in the decision doc. Never hide it.
+
+Status: ⏳ not started · 🔨 in progress · ✅ done and verified · ⚠️ partial · ❌ not done
+
+## Grading rubric → where we earn the marks
+| Weight | Criterion | Earned by |
+|---|---|---|
+| 30% | Architecture & design | A1–A2, README §1–4, DECISIONS.md, decision doc |
+| 25% | RAG & vector search | R4–R6, C2–C3, N2, `scripts/eval_retrieval.py` results |
+| 20% | Code quality | CLAUDE.md conventions, tests, E-rows (failure handling) |
+| 15% | Working system | R1, R7–R12 demonstrated in the demo video |
+| 10% | Decision document | D3: honest about unfinished items, trade-offs |
+
+## Functional requirements
+| ID | Requirement (from the brief) | Milestone / module | Proof | Status |
+|---|---|---|---|---|
+| R1 | Accept a transcript upload in Slack | M1 `slack/handlers.py` | Upload → bot confirms | ⏳ |
+| R2 | Extract company, industry, problem, goals, budget, timeline, stakeholders | M3 `agents/intake.py` | Test on sample transcript | ⏳ |
+| R3 | Flag missing/ambiguous info, **do not guess** | M3 intake + M4 writer ("To be confirmed") | Budget & timeline = `conflicting`; shipping = `missing` | ⏳ |
+| R4 | Retrieve the most relevant past-proposal sections by industry and problem | M2 `rag/store.py`, M4 `agents/research.py` | Eval script hit rate | ⏳ |
+| R5 | Vector DB, meaning-based retrieval | M2 pgvector + fastembed | Eval query with no shared keywords still matches | ⏳ |
+| R6 | Ingest past proposals at startup | M2 `rag/ingest.py` | Restart → no duplicates | ⏳ |
+| R7 | Synthesise transcript + retrieved context into a structured proposal | M4 `agents/writer.py` | Generated proposal cites client facts | ⏳ |
+| R8 | Formatted DOCX delivered back in Slack | M4 `render/docx_renderer.py` + handlers | File appears in Slack | ⏳ |
+| R9 | Contains cover, executive summary, solution, timeline, budget range, next steps | M4 writer + code validation | Test: validator rejects a proposal missing a section | ⏳ |
+| R10 | Answer questions ("what did the client say about their deadline?") | M5 research (question mode) | Answer quotes the transcript | ⏳ |
+| R11 | Change requests update **only** the relevant section | M5 writer (revise) + merge by ID | Test: other sections unchanged | ⏳ |
+| R12 | Revised DOCX delivered back to Slack | M5 | v2 file in Slack | ⏳ |
+| R13 | Remembers transcript and draft the next day | M1 schema + M5 | Restart app → question still answered | ⏳ |
+| R14 | New uploads added to the existing session | M5 | Second upload → merged profile + [Regenerate] | ⏳ |
+
+## Agents
+| ID | Requirement | Where | Status |
+|---|---|---|---|
+| A1 | ≥3 agents with clear, separate jobs (Intake, Research, Writer) + Router | `app/agents/`, README §2 | ⏳ |
+| A2 | Design justified in the submission | README §2, §8 + decision doc | ⏳ |
+
+## Technical stack
+| ID | Requirement | Choice | Status |
+|---|---|---|---|
+| T1 | Python 3.11+ | 3.12, `requires-python >=3.11` | ✅ |
+| T2 | An LLM API | Groq (+ Gemini fallback) | ⏳ |
+| T3 | Slack SDK **bot** (not just a webhook) | Bolt, Socket Mode | ⏳ |
+| T4 | Vector DB, justified | pgvector (README §8) | ✅ chosen |
+| T5 | PostgreSQL or SQLite, justified | PostgreSQL (README §8) | ✅ chosen |
+| T6 | FastAPI or Flask | FastAPI | ⏳ |
+| T7 | python-docx | `render/docx_renderer.py` | ⏳ |
+
+## Concepts
+| ID | Concept | Where | Status |
+|---|---|---|---|
+| C1 | Multi-agent coordination | `graph.py` (LangGraph) | ⏳ |
+| C2 | RAG with ≥2 sources (transcript + past proposals) | `chunks` table, `source` column | ⏳ |
+| C3 | Vector search **with metadata filtering** | `store.search(filters…)` + fallback | ⏳ |
+| C4 | Tool calling | Research agent tools | ⏳ |
+| C5 | Human in the loop (approve / request changes) | Draft → [Approve]; change requests | ⏳ |
+| C6 | State persistence across sessions | Postgres tables | ⏳ |
+| C7 | DOCX generation + Slack file delivery | M4 | ⏳ |
+
+## Not permitted (must stay true)
+| ID | Rule | How we comply | Status |
+|---|---|---|---|
+| N1 | No single LLM call doing everything | Router + Intake + Research + Writer are separate calls | ⏳ |
+| N2 | No keyword matching disguised as vector search | Only pgvector cosine distance ranks results | ⏳ |
+| N3 | Proposal structure not hardcoded in the prompt | Writer plans the outline; code only *validates* required sections | ⏳ |
+
+## Edge cases (README §7)
+| ID | Case | Milestone | Status |
+|---|---|---|---|
+| E1 | Ack within 3s, work in background | M1 | ⏳ |
+| E2 | Duplicate / retried Slack events | M1 | ⏳ |
+| E3 | Ignore the bot's own messages | M1 | ⏳ |
+| E4 | Wrong file type / empty / too large | M1 (basic), M6 | ⏳ |
+| E5 | Invalid LLM output → validate, retry once, fail gracefully | M3 | ⏳ |
+| E6 | Rate limit / outage → backoff, Gemini fallback | M3 | ⏳ |
+| E7 | Question or change request before any transcript | M5 | ⏳ |
+| E8 | Ambiguous change request → ask | M5 | ⏳ |
+| E9 | Concurrent request in the same session → "still working" | M6 | ⏳ |
+| E10 | Upload about a different company → warn | M6 | ⏳ |
+| E11 | Prompt injection inside a transcript → delimited as data | M3 | ⏳ |
+
+## Submission deliverables
+| ID | Item | Status |
+|---|---|---|
+| D1 | Private GitHub repo, access shared | ⚠️ repo created, share at the end |
+| D2 | README: how to run, env vars, setup steps | ⚠️ drafted; verify from a fresh clone in M6 |
+| D3 | Decision doc (1–2 pages): architecture, decisions, **what's unfinished and why** | ⏳ M6 `docs/DECISION_DOC.md` |
+| D4 | Demo video 3–5 min: upload → proposal → change request → revised DOCX | ⏳ M6 |
