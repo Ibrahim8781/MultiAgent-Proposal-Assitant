@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from docx import Document
 
+from app.slack import files
 from app.slack.files import (
     UploadRejected,
     check_upload,
@@ -89,3 +90,21 @@ def test_extract_text_normalises_windows_line_endings():
     assert extract_text("call.txt", b"Sarah: Hi.\r\nMarcus: Hello.\rJenny: Hey.") == (
         "Sarah: Hi.\nMarcus: Hello.\nJenny: Hey."
     )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://attacker.example/files/call.txt",
+        "http://files.slack.com/files-pri/T1-F1/download/call.txt",
+        "https://files.slack.com.attacker.example/call.txt",
+        "https://user@attacker.example/?files.slack.com",
+    ],
+)
+async def test_download_refuses_links_outside_slack_before_sending_the_token(monkeypatch, url):
+    def no_network(*args, **kwargs):
+        raise AssertionError("the token must not be sent anywhere")
+
+    monkeypatch.setattr(files.aiohttp, "ClientSession", no_network)
+    with pytest.raises(UploadRejected, match="doesn't point to Slack"):
+        await files.download_file(url, "xoxb-secret", MAX_BYTES)

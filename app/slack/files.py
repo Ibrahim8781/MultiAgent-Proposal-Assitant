@@ -7,6 +7,7 @@ import re
 import zipfile
 from io import BytesIO
 from pathlib import PurePath
+from urllib.parse import urlsplit
 
 import aiohttp
 from docx import Document
@@ -18,6 +19,8 @@ ALLOWED_EXTENSIONS = (".txt", ".md", ".docx")
 # Only the header block is searched, so a speaker saying "Company: ..." mid-call is not picked up.
 HEADER_LINES = 15
 COMPANY_LINE = re.compile(r"^\s*company\s*:\s*(?P<name>\S.*?)\s*$", re.IGNORECASE)
+# The bot token only ever goes to Slack's own file host. (aiohttp drops it on a redirect elsewhere.)
+SLACK_FILE_HOST = "files.slack.com"
 
 
 class UploadRejected(Exception):
@@ -84,6 +87,9 @@ def find_company_name(text: str) -> str | None:
 async def download_file(url: str, bot_token: str, max_bytes: int) -> bytes:
     """Download a private Slack file. Without a valid token Slack answers 200 with an HTML login
     page, so the content type is checked as well as the status."""
+    link = urlsplit(url)
+    if link.scheme != "https" or link.hostname != SLACK_FILE_HOST:
+        raise UploadRejected("That file link doesn't point to Slack, so I won't download it.")
     headers = {"Authorization": f"Bearer {bot_token}"}
     timeout = aiohttp.ClientTimeout(total=30)
     async with aiohttp.ClientSession(timeout=timeout) as http:
