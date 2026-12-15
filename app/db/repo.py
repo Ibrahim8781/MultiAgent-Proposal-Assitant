@@ -97,6 +97,20 @@ async def save_transcript(
         return row[0] if row else None
 
 
+async def find_transcript(
+    pool: AsyncConnectionPool, session_id: UUID, slack_file_id: str, text: str
+) -> UUID | None:
+    """The saved transcript that `save_transcript` refused to store twice."""
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "SELECT id FROM transcripts WHERE session_id = %s "
+            "AND (content_hash = %s OR slack_file_id = %s) ORDER BY created_at LIMIT 1",
+            (session_id, transcript_fingerprint(text), slack_file_id),
+        )
+        row = await cursor.fetchone()
+        return row[0] if row else None
+
+
 def transcript_fingerprint(text: str) -> str:
     """Whitespace is collapsed first, so a re-export with different line breaks still matches."""
     return hashlib.sha256(" ".join(text.split()).encode("utf-8")).hexdigest()
@@ -123,6 +137,20 @@ async def save_client_profile(
             "UPDATE sessions SET client_profile = %s, "
             "client_name = COALESCE(%s, client_name), updated_at = now() WHERE id = %s",
             (Jsonb(profile.model_dump(mode="json")), client_name, session_id),
+        )
+
+
+async def restore_client_profile(
+    pool: AsyncConnectionPool, session_id: UUID, previous: ClientProfile | None
+) -> None:
+    """Put back the facts from before a failed upload (None: the session had none)."""
+    if previous is not None:
+        await save_client_profile(pool, session_id, previous)
+        return
+    async with pool.connection() as conn:
+        await conn.execute(
+            "UPDATE sessions SET client_profile = NULL, client_name = NULL WHERE id = %s",
+            (session_id,),
         )
 
 

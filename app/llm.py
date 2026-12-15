@@ -33,6 +33,9 @@ GROQ_UNAVAILABLE = (groq.RateLimitError, groq.APIConnectionError, groq.InternalS
 # tool call.
 INVALID_GENERATION_CODES = ("json_validate_failed", "tool_use_failed")
 
+# The library waits forever by default, and a stalled call would block its channel. (Groq: 60 s.)
+GEMINI_TIMEOUT_SECONDS = 60
+
 RETRY_PROMPT = (
     "Your previous answer did not match the required JSON schema. Validation error:\n{error}\n"
     "Return the complete answer again as valid JSON that matches the schema."
@@ -169,7 +172,10 @@ def _gemini_tools(tools: list[type[BaseModel]]) -> Any:
 
 def _gemini() -> ChatGoogleGenerativeAI:
     return ChatGoogleGenerativeAI(
-        model=settings.llm_fallback_model, api_key=settings.gemini_api_key, max_retries=2
+        model=settings.llm_fallback_model,
+        api_key=settings.gemini_api_key,
+        max_retries=2,
+        timeout=GEMINI_TIMEOUT_SECONDS,
     )
 
 

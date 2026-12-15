@@ -1,6 +1,7 @@
 """A failed upload does not count as received (seen live in M5: Intake failed, the user was told to
 upload again, and the duplicate check refused the re-upload). Against the dev database."""
 
+import asyncio
 import uuid
 
 import numpy as np
@@ -16,6 +17,7 @@ from app.slack.handlers import (
     SavedTranscript,
     process_upload,
     receive_transcript,
+    regenerate,
     run_request,
 )
 from app.slack.messages import FAILURE_REPLIES, FAILURE_REPLY
@@ -136,6 +138,83 @@ async def test_transcript_that_could_not_be_indexed_is_not_kept(pool, monkeypatc
     finally:
         async with pool.connection() as conn:
             await conn.execute("DELETE FROM sessions WHERE slack_channel_id = %s", (channel_id,))
+
+
+async def test_interrupted_first_upload_can_be_uploaded_again(pool, uploaded, monkeypatch):
+    """Found in review: the bot restarted after saving the transcript but before the draft, and
+    the re-upload was refused as a duplicate, so the channel could never get a proposal."""
+    channel_id, saved = uploaded
+
+    async def fake_download(url, token, max_bytes):
+        return TEXT.encode()
+
+    async def fake_index(*args):
+        return 1
+
+    monkeypatch.setattr(files, "download_file", fake_download)
+    monkeypatch.setattr(ingest, "index_transcript", fake_index)
+    slack_file = {"id": "F2", "name": "call.txt", "size": 80, "url_private_download": "u"}
+
+    _, resumed = await receive_transcript(pool, None, channel_id, slack_file)
+    assert resumed == saved
+
+    await repo.save_proposal_version(pool, saved.session_id, make_proposal(), [])
+    receipt, again = await receive_transcript(pool, None, channel_id, slack_file)
+    assert again is None and receipt.startswith("I already have this transcript")
+
+
+@pytest.mark.parametrize("previous", [None, make_profile()])
+async def test_failed_upload_puts_the_earlier_client_facts_back(pool, uploaded, previous):
+    channel_id, saved = uploaded
+    reply, _ = collecting_reply(channel_id)
+    new = make_profile(industries=["fintech"])
+    await repo.save_client_profile(pool, saved.session_id, new)
+    graph = FakeGraph(
+        updates=[
+            {"router": {"route": Route(kind="new_proposal"), "sections": []}},
+            {"intake": {"profile": new, "previous_profile": previous}},
+        ],
+        error=llm.LLMError("writer failed"),
+    )
+    await process_upload(pool, graph, None, reply, [saved])
+    assert await repo.load_client_profile(pool, saved.session_id) == previous
+
+
+async def test_failed_progress_message_does_not_stop_the_work(pool, uploaded):
+    channel_id, saved = uploaded
+    posted = []
+
+    async def fake_say(text, blocks=None, thread_ts=None):
+        if text.startswith("Reading the call"):
+            raise RuntimeError("ratelimited")
+        posted.append(text)
+
+    graph = FakeGraph(updates=[{"router": {"route": Route(kind="new_proposal"), "sections": []}}])
+    await run_request(pool, graph, None, Reply(fake_say, channel_id), "upload")
+    assert posted and FAILURE_REPLIES["upload"][1] not in posted
+
+
+async def test_double_click_on_regenerate_runs_once(pool, uploaded):
+    channel_id, _ = uploaded
+    runs = []
+
+    class CountingGraph:
+        async def astream(self, request, stream_mode):
+            runs.append(request["kind"])
+            yield {"router": {"route": Route(kind="other"), "sections": []}}
+
+    class Client:
+        async def chat_update(self, **kwargs):
+            pass
+
+    async def fake_say(text, blocks=None, thread_ts=None):
+        pass
+
+    body = {"channel": {"id": channel_id}, "user": {"id": "U1"}, "message": {"ts": "1.0"}}
+    lock = asyncio.Lock()
+    clicks = [regenerate(pool, CountingGraph(), Client(), fake_say, body, lock) for _ in range(2)]
+    await asyncio.gather(*clicks)
+    assert runs == ["regenerate"]
 
 
 async def test_call_with_another_company_is_not_kept(pool, uploaded):

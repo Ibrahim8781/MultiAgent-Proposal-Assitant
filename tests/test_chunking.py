@@ -99,6 +99,13 @@ def test_split_turns_without_blank_lines_is_one_turn_per_line():
     ]
 
 
+def test_split_turns_breaks_up_a_long_block_after_a_header():
+    """Found in review: one blank line after the header made the rest a single huge turn."""
+    call = [f"Speaker: turn {n} " + "word " * 20 for n in range(30)]
+    turns = chunking.split_turns("Company: Acme\n\n" + "\n".join(call))
+    assert len(turns) == 31 and turns[0] == "Company: Acme"
+
+
 def test_window_turns_overlaps_by_one_and_covers_the_end():
     turns = [str(n) for n in range(10)]
     assert chunking.window_turns(turns, 5, 1) == [

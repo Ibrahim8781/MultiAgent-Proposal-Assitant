@@ -39,6 +39,8 @@ HEADING_TO_SECTION_TYPES: dict[str, tuple[SectionType, ...]] = {
 
 TURNS_PER_WINDOW = 5
 TURN_OVERLAP = 1
+# A longer block is several turns with no blank line between them, not one person speaking.
+MAX_TURN_WORDS = 150
 
 
 def section_types_for(heading: str) -> list[SectionType]:
@@ -101,13 +103,20 @@ def chunk_proposal(filename: str, text: str, metadata: ProposalMetadata) -> list
 
 def split_turns(text: str) -> list[str]:
     """Speaker turns. Turns are blank-line-separated blocks; a file with no blank lines (some
-    exports) is read as one turn per line. The header block (company, participants) becomes
-    the first turn, so the first window knows who is speaking."""
+    exports), or a very long block inside one, is read as one turn per line. The header block
+    (company, participants) becomes the first turn, so the first window knows who is speaking."""
     blocks = [block.strip() for block in re.split(r"\n\s*\n", "\n".join(text.splitlines()))]
     turns = [block for block in blocks if block and block != "---"]
     if len(turns) == 1:
-        turns = [line.strip() for line in turns[0].splitlines() if line.strip()]
-    return turns
+        return _lines(turns[0])
+    result = []
+    for turn in turns:
+        result += _lines(turn) if len(turn.split()) > MAX_TURN_WORDS else [turn]
+    return result
+
+
+def _lines(block: str) -> list[str]:
+    return [line.strip() for line in block.splitlines() if line.strip()]
 
 
 def window_turns(turns: list[str], size: int, overlap: int) -> list[list[str]]:

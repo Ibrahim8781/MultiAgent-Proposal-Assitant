@@ -146,7 +146,7 @@ def build_app(pool: AsyncConnectionPool) -> AsyncApp:
                 receipt, transcript = await receive_transcript(
                     pool, client, event["channel"], slack_file
                 )
-                await reply(receipt)
+                await post_progress(reply, receipt)
                 saved += [transcript] if transcript else []
             if saved:
                 await process_upload(pool, graph, client, reply, saved)
@@ -163,22 +163,7 @@ def build_app(pool: AsyncConnectionPool) -> AsyncApp:
         ack: AsyncAck, body: dict[str, Any], say: AsyncSay, client: AsyncWebClient
     ) -> None:
         await ack()
-        channel_id, message = body["channel"]["id"], body.get("message", {})
-        note = messages.regenerating_note(body["user"]["id"])
-        try:
-            # First, so a double click can't start two drafts.
-            await client.chat_update(
-                channel=channel_id,
-                ts=message["ts"],
-                text=note,
-                blocks=messages.buttons_replaced(message, note),
-            )
-        except (KeyError, SlackApiError):
-            # Boundary: the draft still gets written; only the button stays clickable.
-            logger.exception("channel=%s could not replace the Regenerate button", channel_id)
-        reply = Reply(say, channel_id, message.get("thread_ts"))
-        async with one_at_a_time(locks[channel_id], reply):
-            await run_request(pool, graph, client, reply, "regenerate")
+        await regenerate(pool, graph, client, say, body, locks[body["channel"]["id"]])
 
     @app.event("app_mention")
     async def on_mention() -> None:
@@ -193,9 +178,18 @@ def build_app(pool: AsyncConnectionPool) -> AsyncApp:
 async def one_at_a_time(lock: asyncio.Lock, reply: Reply) -> AsyncIterator[None]:
     """Wait for the channel's previous request to finish, telling the user if they must wait."""
     if lock.locked():
-        await reply(messages.BUSY_REPLY)
+        await post_progress(reply, messages.BUSY_REPLY)
     async with lock:
         yield
+
+
+async def post_progress(reply: Reply, text: str) -> None:
+    """Post a status line. The work matters more than the status: if Slack refuses the message
+    (a rate limit, say), log it and carry on."""
+    try:
+        await reply(text)
+    except Exception:
+        logger.exception("channel=%s could not post progress: %r", reply.channel_id, text)
 
 
 async def receive_transcript(
@@ -222,8 +216,13 @@ async def receive_transcript(
             pool, session_id, slack_file["id"], filename, text, word_count
         )
         if transcript_id is None:
-            logger.info("session=%s duplicate transcript %s skipped", session_id, filename)
-            return messages.duplicate_reply(filename), None
+            if await repo.latest_version(pool, session_id) is not None:
+                logger.info("session=%s duplicate transcript %s skipped", session_id, filename)
+                return messages.duplicate_reply(filename), None
+            # Already saved, yet no draft: the bot stopped in the middle of the first upload. Pick
+            # the saved copy up again, or this channel could never get its proposal.
+            transcript_id = await repo.find_transcript(pool, session_id, slack_file["id"], text)
+            logger.info("session=%s resuming interrupted upload %s", session_id, filename)
         await ingest.index_transcript(pool, session_id, transcript_id, text)
     except files.UploadRejected as rejection:
         logger.info("session=%s upload rejected: %s", session_id, rejection)
@@ -267,6 +266,35 @@ async def forget_transcripts(pool: AsyncConnectionPool, saved: list[SavedTranscr
                 transcript.session_id,
                 transcript.transcript_id,
             )
+
+
+async def regenerate(
+    pool: AsyncConnectionPool,
+    graph: Any,
+    client: AsyncWebClient,
+    say: AsyncSay,
+    body: dict[str, Any],
+    lock: asyncio.Lock,
+) -> None:
+    """[Regenerate proposal] clicked: write a new draft, once per button."""
+    channel_id, message = body["channel"]["id"], body["message"]
+    if not await repo.claim_event(pool, f"regenerate:{channel_id}:{message['ts']}"):
+        logger.info("channel=%s second click on Regenerate ignored", channel_id)
+        return
+    note = messages.regenerating_note(body["user"]["id"])
+    try:
+        await client.chat_update(
+            channel=channel_id,
+            ts=message["ts"],
+            text=note,
+            blocks=messages.buttons_replaced(message, note),
+        )
+    except SlackApiError:
+        # Boundary: the draft still gets written; only the button stays visible.
+        logger.exception("channel=%s could not replace the Regenerate button", channel_id)
+    reply = Reply(say, channel_id, message.get("thread_ts"))
+    async with one_at_a_time(lock, reply):
+        await run_request(pool, graph, client, reply, "regenerate")
 
 
 async def approve(
@@ -332,6 +360,7 @@ async def run_request(
     if state.get("delivered"):
         return await _report_partial_delivery(pool, reply, state)
     await _undo_new_version(pool, state)
+    await _undo_new_client_facts(pool, state)
     await _reply_failure(reply, kind, failure)
     return None
 
@@ -388,6 +417,18 @@ async def _undo_new_version(pool: AsyncConnectionPool, state: dict[str, Any]) ->
         logger.exception("session=%s could not remove undelivered version", state["session_id"])
 
 
+async def _undo_new_client_facts(pool: AsyncConnectionPool, state: dict[str, Any]) -> None:
+    """Intake saved facts from an upload that then failed and is removed: put the earlier facts
+    back, or the channel would keep facts from a call it no longer has."""
+    if "previous_profile" not in state or "profile" not in state:
+        return
+    try:
+        await repo.restore_client_profile(pool, state["session_id"], state["previous_profile"])
+    except Exception:
+        # Boundary: the user is told about the failure either way.
+        logger.exception("session=%s could not restore the client facts", state["session_id"])
+
+
 async def _reply_failure(reply: Reply, kind: RequestKind, text: str) -> None:
     # The clicked button was replaced, so a failed regeneration offers a fresh one.
     await reply(text, blocks=messages.regenerate_blocks(text) if kind == "regenerate" else None)
@@ -401,7 +442,7 @@ async def _run_with_progress(graph: Any, reply: Reply, state: dict[str, Any]) ->
         for node, output in update.items():
             state.update(output)
             if message := messages.progress_message(node, state):
-                await reply(message)
+                await post_progress(reply, message)
 
 
 async def _deliver(client: AsyncWebClient, reply: Reply, state: dict[str, Any]) -> str:
