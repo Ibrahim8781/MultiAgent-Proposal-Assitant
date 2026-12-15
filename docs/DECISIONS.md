@@ -245,3 +245,5 @@ The review ran over all of `app/` at high effort; every finding was checked agai
 - **An interrupted first upload can be sent again.** It was refused as a duplicate, so the channel could never get a proposal.
 - **A failed upload also restores the earlier client facts**, so a channel never keeps facts from a call it no longer has.
 - **Also:** Gemini takes over when Groq rejects a malformed tool call, and has a 60-second timeout; a failed progress message no longer stops the work; one [Regenerate] button starts one draft; a long transcript block without blank lines is split by line.
+- **A question also sees the saved client facts.** Asked about the deadline, the bot twice gave only Marcus's Q3: the search hits missed Jenny's Q4. The saved facts hold every side and every call. Checked live on both test channels: both dates every time, and the later call's Q4 is recognised.
+- **The reused-price check also reads amounts without a dollar sign** ("8,000" in a "Cost (USD)" table passed silently).

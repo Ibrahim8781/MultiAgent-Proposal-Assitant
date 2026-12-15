@@ -309,7 +309,7 @@ class SearchRecord(BaseModel):
 
 class ResearchInput(BaseModel):
     session_id: UUID
-    profile: ClientProfile | None = None  # needed to research a new proposal
+    profile: ClientProfile | None = None  # required for a new proposal; context for a question
     question: str | None = None  # set: answer this question instead
     draft: "Proposal | None" = None  # the latest draft, so a question can be about it
 

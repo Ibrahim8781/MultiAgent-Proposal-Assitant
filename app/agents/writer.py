@@ -82,8 +82,11 @@ change), or nothing.
 {RULES}"""
 
 TBC_PATTERN = re.compile(r"\[TBC(?::[^\]]*)?\]")
-# Dollar figures such as "$2,400", "$48,500.00" or "$50k", for the past-figure check.
-DOLLAR_PATTERN = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)\s?([kK])?")
+# Amounts such as "$2,400", "$48,500.00", "$50k", or "8,000" in a table whose header names the
+# currency, for the past-figure check.
+AMOUNT_PATTERN = re.compile(
+    r"(?:\$\s?(?=\d)|(?<![\d,.])(?=\d{1,3},\d{3}))(\d[\d,]*(?:\.\d+)?)\s?([kK])?"
+)
 
 
 async def run(writer_input: WriterInput) -> WriterResult:
@@ -207,7 +210,7 @@ def unmarked_past_figures(
 
 def _dollar_amounts(text: str) -> set[float]:
     amounts = set()
-    for number, thousands in DOLLAR_PATTERN.findall(text):
+    for number, thousands in AMOUNT_PATTERN.findall(text):
         amounts.add(float(number.replace(",", "")) * (1000 if thousands else 1))
     return amounts
 

@@ -38,7 +38,7 @@ Router ─┬─ new transcript ─► Intake ─► Research ─► Writer ─�
 
 | Not done | Why | Effect today |
 |---|---|---|
-| **Reviewer agent** that fact-checks the draft | Time and the free token limit | The Writer can reuse a past client's price without marking it. Code logs this but doesn't block it |
+| **Reviewer agent** that fact-checks the draft | Time and the free token limit | The Writer's own text is not checked. Seen in one test draft: a budget total $10,000 too high, an unmarked past price, and "a newly opened fifth location" that doesn't exist. Code only logs reused prices, so a person must review every draft |
 | **Checking who said a quote**, and that it supports the fact | Found late | Only the words are checked |
 | **Adding or removing sections** | The change flow works on existing sections | The bot says so |
 | **Renamed items** in "what changed" | Needs matching by meaning | "Shipping software" → "ShipStation" shows as new |

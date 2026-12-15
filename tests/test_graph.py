@@ -153,7 +153,11 @@ async def test_question_is_answered_by_research_without_a_new_version(fakes):
     route["value"] = Route(kind="question", request="What did the client say about the deadline?")
     nodes, final = await run_graph("text", "deadline?")
     assert nodes == ["router", "answer"]
-    assert calls == ["router", "research question: What did the client say about the deadline?"]
+    assert calls == [
+        "router",
+        "load profile",
+        "research question: What did the client say about the deadline?",
+    ]
     assert final["answer"].text == "Q3" and "version" not in final
 
 
@@ -240,7 +244,7 @@ def test_different_company(previous, profile, expected):
     assert graph.different_company(previous, profile) == expected
 
 
-async def test_question_gets_the_latest_draft(fakes, monkeypatch):
+async def test_question_gets_the_latest_draft_and_the_client_facts(fakes, monkeypatch):
     _, route, stored = fakes
     route["value"] = Route(kind="question", request="What budget did we propose?")
     stored["value"] = StoredVersion(
@@ -249,9 +253,9 @@ async def test_question_gets_the_latest_draft(fakes, monkeypatch):
     seen = []
 
     async def fake_research(research_input, pool):
-        seen.append(research_input.draft)
+        seen.append((research_input.draft, research_input.profile))
         return research_result().model_copy(update={"answer": Answer(text="$48k", quotes=[])})
 
     monkeypatch.setattr(research, "run", fake_research)
     await run_graph("text", "what budget did we propose?")
-    assert seen == [stored["value"].proposal]
+    assert seen == [(stored["value"].proposal, make_profile())]

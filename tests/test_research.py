@@ -236,6 +236,16 @@ async def test_question_about_the_draft_sees_the_latest_version(fake, fake_answe
     assert "1 | $48k" in prompt
 
 
+async def test_question_sees_the_client_facts_even_when_the_search_misses_them(fake, fake_answer):
+    """Seen live: the hits held only Marcus's Q3, so Jenny's Q4 was left out of the answer."""
+    fake_answer["answer"] = Answer(text="Q3 or Q4.", quotes=[])
+    profile = make_profile()
+    question = ResearchInput(session_id=uuid.uuid4(), question="what deadline?", profile=profile)
+    result = await research.run(question, None)
+    assert result.answer is not None  # a profile alongside a question still means question mode
+    assert f"<client_profile>\n{profile.summary_text()}" in fake_answer["user"]
+
+
 async def test_question_without_a_draft_has_no_draft_block(fake, fake_answer):
     fake_answer["answer"] = Answer(text="-", quotes=[])
     await ask()

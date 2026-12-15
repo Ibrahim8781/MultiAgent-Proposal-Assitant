@@ -155,6 +155,7 @@ def build_graph(pool: AsyncConnectionPool) -> Any:
         question = ResearchInput(
             session_id=state["session_id"],
             question=state["route"].request,
+            profile=await repo.load_client_profile(pool, state["session_id"]),
             draft=latest.proposal if latest else None,
         )
         result = await research.run(question, pool)

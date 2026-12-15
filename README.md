@@ -40,7 +40,7 @@ About 15 minutes, most of it creating the Slack app. Checked from a fresh clone 
    - upload `data/sample/client_followup.txt` (a **fictional** follow-up call written for testing)
 5. **Tests** (they need the database running and `.env` filled in, and use the same local database, so don't run them during a demo).
    ```bash
-   uv run pytest                            # 227 tests, no LLM calls
+   uv run pytest                            # 229 tests, no LLM calls
    uv run pytest -m llm                     # the few that call the real models
    uv run python -m scripts.eval_retrieval  # retrieval check
    ```

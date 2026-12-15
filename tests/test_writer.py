@@ -138,6 +138,15 @@ def test_unmarked_table_cell_is_reported():
     ]
 
 
+def test_amount_without_a_dollar_sign_is_reported():
+    """Seen live: a table headed "Estimated Cost (USD)" with plain "8,000" cells."""
+    rows = [["Item", "Cost (USD)"], ["Total", "62,000"], ["Year", "2026"]]
+    section = budget_section(Block(kind="table", text=None, items=[], rows=rows))
+    assert writer.unmarked_past_figures([section], [NORTHGATE_BUDGET]) == [
+        "$62,000 in budget-estimate"
+    ]
+
+
 # --- Revisions ---------------------------------------------------------------------------------
 
 
