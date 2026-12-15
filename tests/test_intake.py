@@ -146,7 +146,7 @@ def test_open_questions_cover_missing_conflicting_and_empty_industry():
 
 @pytest.mark.llm
 async def test_sample_transcript_flags_budget_timeline_and_shipping():
-    """The M3 acceptance check, against the real LLM."""
+    """The sample call, against the real LLM."""
     from app.config import PROJECT_ROOT
 
     text = (PROJECT_ROOT / "data" / "sample" / "client_transcript.txt").read_text(encoding="utf-8")

@@ -1,7 +1,6 @@
 # Decision log
 
-README §8 lists the final decisions. This file records **how and why they changed** during the build, which is material for the decision doc and the interview.
-Format: date, decision, why, what we gave up.
+What was decided during the build, why, and what was given up, in the order it happened. Later entries can replace earlier ones. The short version is in [DECISION_DOC.md](DECISION_DOC.md). "M1" to "M6" are the build steps: Slack and database, retrieval, Intake, Research and Writer, questions and changes, hardening.
 
 ---
 
@@ -33,9 +32,6 @@ Format: date, decision, why, what we gave up.
 - **Why:** free and fast; rate limits are per model, so the router uses a different model. Gemini covers 429s and outages. Llama chat models are no longer on Groq's free list.
 - **Risk:** 8K tokens/min, 200K tokens/day. Measure real usage in M4.
 
-### 2026-12-14: Linting at wrap-up instead of an auto-format hook
-- **Why:** a hook that rewrites files after every edit can surprise the session and adds Windows path fragility. Running ruff in the wrap-up step is explicit and visible.
-
 ### 2026-12-14: Duplicate Slack events: claimed in Postgres, at most once
 - **Why:** one `INSERT … ON CONFLICT DO NOTHING RETURNING` checks and records the event ID atomically, and survives restarts (an in-memory set would not). The ID is claimed *before* the work, so a retry never runs a job twice.
 - **Gave up:** if the app crashes mid-job the event is already claimed; the user has to upload again. Two proposals for one upload would be worse.
@@ -45,11 +41,11 @@ Format: date, decision, why, what we gave up.
 
 ### 2026-12-14: Schema applied with `CREATE … IF NOT EXISTS` on startup, no migration tool
 - **Why:** no ORM, so Alembic would be a heavy extra dependency; idempotent DDL is enough while the schema is new.
-- **Gave up:** a column added to an existing table needs a hand-written `ALTER` (already needed for the planned transcript fingerprint). Next step in README §9.
+- **Gave up:** a column added to an existing table needs a hand-written `ALTER` (already needed for the planned transcript fingerprint). Next step in the decision document.
 
 ### 2026-12-14: Windows event loop forced to `SelectorEventLoop`
 - **Why:** psycopg's async mode does not support the Proactor loop that uvicorn (and pytest-asyncio) use on Windows; the app would crash on startup. Set via `uvicorn.run(loop="asyncio:SelectorEventLoop")` and a `pytest_asyncio_loop_factories` hook in `tests/conftest.py`.
-- **Gave up:** the app must be started with `python -m app.main`, not the `uvicorn` CLI (documented in README §10).
+- **Gave up:** the app must be started with `python -m app.main`, not the `uvicorn` CLI (documented in the README).
 
 ### 2026-12-14: Upload receipt names the company from the `Company:` header line
 - **Why:** the M1 acceptance wanted "Brightline" in the reply, but extracting the client is Intake's job (M3). A best-effort read of the header (first 15 lines only) gives a useful receipt; it falls back to the filename. `sessions.client_name` is left for Intake to set.
@@ -59,7 +55,7 @@ Format: date, decision, why, what we gave up.
 - **Why:** they deal with Slack's file objects, so they belong at the Slack boundary; the pure parts are unit-tested and the handler stays thin. Rejected: inside the handler (breaks "handlers only") or a new top-level module (outside the agreed layout). CLAUDE.md layout updated.
 
 ### 2026-12-14: Upload gaps found in testing are documented, not built
-- **Why:** user decision. Testing found that identical content uploaded twice is stored twice and that a 1-word file is accepted; a review found 12 more (unescaped transcript text echoed into Slack is the riskiest). All are listed with fixes in README §9 so M2 can start on time.
+- **Why:** my decision. Testing found that identical content uploaded twice is stored twice and that a 1-word file is accepted; a review found 12 more (unescaped transcript text echoed into Slack is the riskiest). All are listed with fixes in the decision document so M2 can start on time.
 
 ### 2026-12-14: A chunk carries a list of section labels (`section_types text[]`)
 - **Why:** `proposal_retail.txt` has one section, "TIMELINE AND COST", covering two topics. With a single label, budget searches would never find it. Search uses `'budget' = ANY(section_types)`.
@@ -67,7 +63,7 @@ Format: date, decision, why, what we gave up.
 
 ### 2026-12-14: Past-proposal industry and client from `data/proposals/metadata.json`
 - **Why:** the files don't state an industry. A hand-written data file is free, repeatable and checked against the fixed industry list at startup (a typo fails loudly instead of silently breaking filters). Data, not code, so adding a proposal needs no code change. The client name is copied from each file's own header.
-- **Rejected:** LLM tagging (costs tokens, can answer differently each run; listed as future work in README §9); a dict in Python (mixes data into code).
+- **Rejected:** LLM tagging (costs tokens, can answer differently each run; listed as future work in the decision document); a dict in Python (mixes data into code).
 
 ### 2026-12-14: Ingestion re-embeds only what changed, and removes what is gone
 - **Why:** a SHA-256 fingerprint per chunk (text + metadata) is compared with the stored one; unchanged chunks are skipped (verified: second start embeds 0 of 70). Proposal chunks whose file or section disappeared are deleted, so search never returns a proposal that no longer exists.
@@ -100,7 +96,7 @@ Format: date, decision, why, what we gave up.
 - **Gave up:** a flatter, smaller profile. The schema is ~2K tokens of every Intake call.
 
 ### 2026-12-14: Quotes verified by code; unverifiable quotes dropped, fact kept as "unverified"
-- **Why:** an LLM can invent a quote and still sound confident. Matching ignores case, punctuation and spacing, and needs whole words. A fact left with no quote stays in the profile but becomes an open question ("unverified"), so it is checked by a person, not silently trusted or silently lost. User's choice over retrying the LLM (costs tokens; a paraphrase is not a reason to fail).
+- **Why:** an LLM can invent a quote and still sound confident. Matching ignores case, punctuation and spacing, and needs whole words. A fact left with no quote stays in the profile but becomes an open question ("unverified"), so it is checked by a person, not silently trusted or silently lost. My choice over retrying the LLM (costs tokens; a paraphrase is not a reason to fail).
 - **Seen live:** the model paraphrased some quotes on early runs; the check dropped them. Prompt now says quotes are checked word for word and header facts quote the header ("Transcript header" as speaker). After that, 0 drops.
 - **Gave up:** the speaker name is not verified, only the words.
 
@@ -108,17 +104,17 @@ Format: date, decision, why, what we gave up.
 - **Why:** derived from the statuses (missing, conflicting, unverified, empty industry), so none can be skipped or invented. Free and unit-tested.
 
 ### 2026-12-14: Industry is a list from the fixed vocabulary, primary first
-- **Why:** user's choice. A company can span two (Brightline: retail, distribution); the list can be passed straight into the search's `industries` filter, which already uses `industry = ANY(...)`.
+- **Why:** my choice. A company can span two (Brightline: retail, distribution); the list can be passed straight into the search's `industries` filter, which already uses `industry = ANY(...)`.
 
 ### 2026-12-14: Groq strict JSON schema; one validation retry; Gemini only on "unavailable"
 - **Why:** strict mode makes Groq generate only schema-shaped output (constrained decoding, gpt-oss models). Pydantic still validates everything, because the Gemini fallback has no strict mode. Groq's own client already retries 429/5xx twice, honouring `retry-after` up to 60 s, so we don't write backoff ourselves. Gemini is tried only for rate limit, connection and server errors; a 400 (bad request) is a bug and is raised, not hidden.
 - **Gave up:** a daily-limit 429 waits longer than 60 s, so it goes straight to Gemini.
 
 ### 2026-12-14: Intake runs on upload in M3 and posts a summary
-- **Why:** user's choice. The milestone is visible in Slack now (receipt → "Reading the call…" → facts + open questions) instead of only in a test. Costs one LLM call per upload (~4–5K tokens). The summary escapes `&`, `<`, `>` now, because it repeats client text; the older replies are escaped in M6.
+- **Why:** my choice. The milestone is visible in Slack now (receipt → "Reading the call…" → facts + open questions) instead of only in a test. Costs one LLM call per upload (~4–5K tokens). The summary escapes `&`, `<`, `>` now, because it repeats client text; the older replies are escaped in M6.
 
 ### 2026-12-14: Research is a capped tool-calling loop, not one call
-- **Why:** Groq's docs list no parallel tool calls for gpt-oss-120b/20b, so one reply can ask for only one search. User's choice over "one tool taking a list of searches" (really structured output wearing a tool's name) and "Research on Gemini" (backup provider on the normal path).
+- **Why:** Groq's docs list no parallel tool calls for gpt-oss-120b/20b, so one reply can ask for only one search. My choice over "one tool taking a list of searches" (really structured output wearing a tool's name) and "Research on Gemini" (backup provider on the normal path).
 - **Guards (in code):** at most 5 searches, then continue with what was found (never fail on the cap); a repeated search (same tool, query, filters, ignoring case and spacing) is skipped and counted; invalid tool arguments are validated with Pydantic, skipped and counted. If no past-proposal section was found at all, one fallback search by the client's problem runs, so the Writer always has examples.
 - **Small turns:** between searches the model sees only a short summary (client, heading, score, first 120 characters). The full text of the best hits goes to the Writer, not back into the loop.
 - **Model:** `gpt-oss-20b`, which has its own rate limit, so Research doesn't eat the Writer's tokens per minute.
@@ -126,7 +122,7 @@ Format: date, decision, why, what we gave up.
 - **Gave up:** the README's "1 LLM call" for Research.
 
 ### 2026-12-14: The new-proposal path is a LangGraph StateGraph already in M4
-- **Why:** user's choice. If M5 is cut, the submission must still use LangGraph as the README promises. A straight line: intake → research → writer → save → render; M5 only adds the Router in front. Nodes close over the database pool, so the state holds plain data, and there is no checkpointer (see "Memory" above).
+- **Why:** my choice. If M5 is cut, the submission must still use LangGraph as the README promises. A straight line: intake → research → writer → save → render; M5 only adds the Router in front. Nodes close over the database pool, so the state holds plain data, and there is no checkpointer (see "Memory" above).
 - **Slack progress:** the handler streams the graph (`stream_mode="updates"`) and posts a message as each step finishes.
 
 ### 2026-12-14: Required sections live in code only; the Writer plans the outline
@@ -145,7 +141,7 @@ Format: date, decision, why, what we gave up.
 - **Gave up:** the Writer can't quote the client word for word (the question flow in M5 can).
 
 ### 2026-12-14: "To be confirmed" is an inline `[TBC: …]` marker, highlighted yellow by the renderer
-- **Why:** the Writer marks unknowns where they occur; the renderer (pure code) turns each marker into a bold, yellow "To be confirmed: …", the look of a reviewer's highlighter (user's choice). The bare `[TBC]` the Writer sometimes writes is caught too.
+- **Why:** the Writer marks unknowns where they occur; the renderer (pure code) turns each marker into a bold, yellow "To be confirmed: …", the look of a reviewer's highlighter (my choice). The bare `[TBC]` the Writer sometimes writes is caught too.
 - **Gave up:** a marker written another way ("TBC" without brackets) is not highlighted.
 
 ### 2026-12-14: Delivery waits until Slack shows the file
@@ -155,10 +151,6 @@ Format: date, decision, why, what we gave up.
 - **Slack run (sample transcript):** Intake 3.0K (Gemini, after Groq rejected its JSON), Research 6.5K over 5 turns (gpt-oss-20b), Writer 3.9K. **About 13.5K tokens**, plus the rejected Groq attempt, which Groq doesn't report. Upload → DOCX in **30 s**.
 - **Test run:** Intake 6.5K (2.9K out, mostly reasoning), Research 6.2K, Writer 4.6K: **about 17K**, 69 s.
 - **Budget:** gpt-oss-120b's 200K tokens a day covers about 20 proposals (Intake + Writer ≈ 7–11K each); Research uses gpt-oss-20b's separate budget.
-
-### 2026-12-14: Different-company uploads stay in M6
-- **Seen live:** a Northstar Health transcript uploaded in Brightline's channel joined Brightline's session; Intake read both, kept Brightline as the client, and the bot drafted Brightline v2. The Northstar call was silently ignored (v2 contains none of it).
-- **Decision:** user's choice to keep the plan: "new upload with a draft → summary + [Regenerate]" stays in M5, the different-company warning (E10) stays in M6. Until then: one channel per client.
 
 ### 2026-12-14: Prices and durations from past proposals are marked "To be confirmed"; code logs the ones that aren't
 - **Why:** in the first live draft the Writer offered "support at $2,400/month", Northgate's price, as if it were quoted for this client. The Writer's prompt now requires `[TBC: estimate based on similar past projects]` after any price, rate or duration taken from a past proposal, so it is highlighted in the DOCX.
@@ -174,12 +166,12 @@ Format: date, decision, why, what we gave up.
 - **Approve is not routed:** Slack already says which button was clicked, and approving needs no agent, so the handler does it directly.
 
 ### 2026-12-14: The bot answers text only when spoken to; it replies where the user wrote
-- **Why:** README §9 gap: it answered every message in the channel. Now: a mention, a DM, or a reply in a thread the bot started. Uploads in the channel are always read (since M6: only `.txt`/`.md`/`.docx` ones; another kind of file without a mention is ignored silently). Replies go in the user's thread (Bolt's `say` does not do this by itself; checked in its source).
+- **Why:** known gap: it answered every message in the channel. Now: a mention, a DM, or a reply in a thread the bot started. Uploads in the channel are always read (since M6: only `.txt`/`.md`/`.docx` ones; another kind of file without a mention is ignored silently). Replies go in the user's thread (Bolt's `say` does not do this by itself; checked in its source).
 - **Gave up:** a thread the *user* started under their own message is not followed unless they mention the bot again.
 
 ### 2026-12-14: A revision shows the Writer only the target sections; code merges by ID; evidence is reused
 - **Why:** the Writer gets the full JSON of the sections to change and only the *titles* of the others, returns those sections, and `merge_sections` (pure, tested) replaces them by ID and copies every other section unchanged. `section_types` and position are kept by code. The evidence is the chunks saved with the version (`chunk_ids`), loaded by ID: no new searches.
-- **Related sections are suggested, not changed** (user's choice): the Writer lists `check_also` IDs ("you may also want to update: Next Steps").
+- **Related sections are suggested, not changed** (my choice): the Writer lists `check_also` IDs ("you may also want to update: Next Steps").
 - **Measured live:** 3.3–4.3K main-model tokens, 5–9 s; untouched sections byte-identical (checked in the DB for v2→v3 and v3→v4).
 - **Gave up:** a request that needs another section's content ("make the timeline match the budget") can't see it; adding a new section isn't supported (the Router asks which section).
 
@@ -190,12 +182,12 @@ Format: date, decision, why, what we gave up.
 ### 2026-12-14: Questions: Research in question mode; evidence in the order found; answer on the main model
 - **How:** up to 3 searches on `gpt-oss-20b`, then one answer call that must quote the call word for word; quotes not found are dropped (the check moved to `Quote.appears_in`, shared with Intake).
 - **Found live:** hits ranked by score across searches pushed the right excerpt out: an off-topic search scored 0.73, the first search's right answer 0.59. Question evidence now keeps hits in the order found (up to 5 call excerpts). The model also once searched for a label copied from the hit summary; summaries were relabelled.
-- **Answer on the main model (user's choice):** the small model, live, answered the deadline question without Jenny's Q4. Main model: both Q3 and Q4, ~2.2K main tokens per question.
+- **Answer on the main model (my choice):** the small model, live, answered the deadline question without Jenny's Q4. Main model: both Q3 and Q4, ~2.2K main tokens per question.
 - **Still open (M6):** the speaker of a quote is not checked; live, Marcus's words were credited to Jenny.
 
 ### 2026-12-14: Duplicate transcripts caught by a SHA-256 fingerprint; old rows filled at startup
-- **Why:** README §9 gap. The text (whitespace collapsed) is hashed; a unique index on (session, hash) plus `INSERT … ON CONFLICT DO NOTHING` makes "already have it" one atomic statement. The column was added with an idempotent `ALTER TABLE … ADD COLUMN IF NOT EXISTS` (no migration tool).
-- **Backfill in code at startup (user's condition):** rows saved before fingerprints get one, so it works for anyone who runs the project. An old duplicate upload is left without one (the unique index allows one copy).
+- **Why:** known gap. The text (whitespace collapsed) is hashed; a unique index on (session, hash) plus `INSERT … ON CONFLICT DO NOTHING` makes "already have it" one atomic statement. The column was added with an idempotent `ALTER TABLE … ADD COLUMN IF NOT EXISTS` (no migration tool).
+- **Backfill in code at startup :** rows saved before fingerprints get one, so it works for anyone who runs the project. An old duplicate upload is left without one (the unique index allows one copy).
 
 ### 2026-12-14: A new upload into a session with a draft: Intake only, "what changed", [Regenerate proposal]
 - **Why:** the draft is never overwritten without asking (human in the loop). Regenerate reruns Research + Writer from the stored client facts (no second Intake call).
@@ -204,7 +196,7 @@ Format: date, decision, why, what we gave up.
 
 ### 2026-12-14: A failed upload is not kept
 - **Found live:** Intake failed (Groq cut off, Gemini 503), the bot said "upload it again", and the re-upload was refused as a duplicate. Now any failure while processing an upload removes the transcripts it saved (row + chunk IDs recomputed from the transcript ID), so the message is true. DB test with a failing graph.
-- **Rejected:** a [Try again] button (user's choice: simpler to not count a failed upload as received).
+- **Rejected:** a [Try again] button (my choice: simpler to not count a failed upload as received).
 - **Gave up:** if the Writer fails after Intake saved new facts, the profile keeps them until the re-upload rewrites it.
 
 ### 2026-12-14: Intake answers smaller: low reasoning effort, 1 quote per fact (2 for a conflict)
@@ -212,9 +204,6 @@ Format: date, decision, why, what we gave up.
 - **Checked the docs first:** Groq does not document the default `max_completion_tokens` for gpt-oss-120b, whether reasoning counts toward it, or whether a high limit is reserved against the 8K tokens/minute. So the limit was not raised blindly. Documented: `reasoning_effort` low/medium/high, default medium.
 - **Chosen:** `reasoning_effort="low"` for Intake (extraction needs little reasoning) and at most 1 short quote per fact, **2 for a conflicting fact (one per side)**, capped in code after verification. The 2 for conflicts deviates from the user's "1 per fact" on purpose, to keep R3's "both quotes" (flagged to the user). Live: 5.6K tokens, 1.5K out, no cut-off.
 - **Regression found and fixed:** "keep quotes short" made the model cut quotes with "…", and 3 were dropped. The prompt now says to pick a shorter continuous piece. Not re-run live (token budget).
-
-### 2026-12-14: Demo data cleaned in the dev database, row by row
-- The Northstar call uploaded by mistake into the Brightline channel (1 transcript + 9 chunks) and the stuck follow-up from the failed upload (1 + 4) were deleted, after the counts were shown to the user. Chunk IDs were recomputed from the transcript ID, so nothing else was touched.
 
 ### 2026-12-14: Tokens (measured, M5)
 - Router ~0.8K (small model) per message. Question: ~3K small + ~2.2K main. Revision: 3.3–4.3K main. New upload with a draft: Intake ~5.6K main. Regenerate: Research ~5.8K small + Writer ~4.9K main. The whole M5 session used about 25K main-model tokens, plus one failed Groq call Groq doesn't report.
@@ -232,18 +221,27 @@ The review ran over all of `app/` at high effort; every finding was checked agai
 - **One request at a time per channel (E9).** Two change requests at once both started from vN; the later save silently dropped the other's change, or the two hit the same version number. Now an `asyncio.Lock` per channel queues them, and the second gets "I'm still working on the previous request…". In-process is enough because the bot is one process (Socket Mode); several processes would need a database lock. The planned `sessions.locked_at` column was never used and is dropped at startup.
 - **Prompt fences hardened (E11).** The tag check was case-sensitive (`</TRANSCRIPT>` closed the fence) and the filename went into the Intake prompt unescaped. Four copies of the helper became one, `llm.fenced()`.
 - **Security: Postgres was reachable from the network.** Docker published port 5434 on all interfaces with the password `app`; on shared Wi-Fi anyone could read the transcripts. Now bound to `127.0.0.1`, and the database address is `127.0.0.1` instead of `localhost`: Windows tries `localhost` as IPv6 first, Docker Desktop doesn't publish on IPv6, and each connection then waited ~2 s (measured 2.06 s vs 0.02 s; the test suite went from 10 s to 97 s until this was found). Checked and fine: SQL is fixed and parameterised; `.env` never committed and no keys in tracked files; tokens never logged; FastAPI on 127.0.0.1; transcript search refuses to run without a session ID, so one client's call can't reach another's proposal.
-- **Not fixed at first (low risk, user's call):** the bot token was sent to the download URL from Slack's file event without checking it is `files.slack.com`; a `.docx` zip bomb could use a lot of memory. Both fixed afterwards at the user's request (next entry). Still open: transcript snippets appear in the logs when a quote is dropped (local logs only).
+- **Not fixed at first (low risk):** the bot token was sent to the download URL from Slack's file event without checking it is `files.slack.com`; a `.docx` zip bomb could use a lot of memory. Both fixed afterwards at the user's request (next entry). Still open: transcript snippets appear in the logs when a quote is dropped (local logs only).
 
-### 2026-12-14: Two security guards on uploads (user's request after the review)
+### 2026-12-14: Two security guards on uploads 
 - **Bot token only to `files.slack.com`.** Before downloading, code checks the link is `https` on `files.slack.com`; anything else is refused with a message, before the token is sent. Checked in the installed aiohttp (3.14): a redirect to another host already drops the `Authorization` header, so checking the first link is enough. Tests use links like `files.slack.com.attacker.example` and fail if any network call is made.
 - **Word zip-bomb guard.** A `.docx` is a zip file; a few KB can unpack to gigabytes. Before opening one, code adds up the unpacked sizes listed in the zip's index with the standard `zipfile` module and refuses anything over 20 MB (a real transcript is well under 1 MB). A false index can't get past: checked in Python's `zipfile` source, it never unpacks more than the listed size. No new library.
 - **Gave up:** a module constant, not a setting (nobody needs to tune it).
 
 ### 2026-12-14: Different-company warning (E10): another client's call is not added
-- **User's spec:** if Intake's company differs from the session's, don't merge; reply "This looks like a call with X, but this channel is for Y. Please use a new channel for a new client." This replaces README §7's earlier "warn and ask before merging": refusing is simpler and needs no extra button.
+- **Rule:** if Intake's company differs from the session's, don't merge; reply "This looks like a call with X, but this channel is for Y. Please use a new channel for a new client." This replaces README §7's earlier "warn and ask before merging": refusing is simpler and needs no extra button.
 - **Problem:** Intake reads every call in the channel together, and its one `company` answer follows the first client (seen live in M4: a Northstar call was blended into Brightline's profile). So Intake now also returns `transcript_companies`: the company of **each** call, from its header or what the speakers say. Code compares each with the channel's saved company.
 - **Chosen:** no extra LLM call (it is one more field in the same Intake answer). A loose name match (case, punctuation and words like "Inc"/"Group" ignored; one name's words inside the other's), so "Brightline" and "Brightline Retail Group" match. Unclear or unstated names count as the same, so a real follow-up is never refused. On a mismatch the graph stops after Intake without saving the profile, and the handler removes the uploaded transcript (the same clean-up as a failed upload).
 - **Rejected:** a second Intake call on only the new file (twice the tokens for every follow-up); comparing the `Company:` header line in code (calls without a header would slip through).
 - **Checked with the real model:** at first Groq gave `null` for a Northstar call with no header. The prompt now says to take the name from the header *or the conversation*; then Groq named all three calls correctly on 2 of 2 runs (two Brightline calls + Northstar).
 - **Schema note:** Groq strict mode rejects fields with defaults, so the field is required for the model. Profiles saved before M6 lack it; a small validator fills in an empty list when loading them.
 - **Gave up:** different companies inside the very first upload are not compared (there is no saved client yet).
+
+### 2026-12-15: Fixes from a last independent review
+- **Unverified facts reach the Writer as "unverified", not "present".** Slack said "unverified", but the Writer was told the fact was confirmed.
+- **Stakeholders are checked too:** a name that isn't in a call is dropped and logged; no names at all becomes an open question.
+- **The Writer's evidence takes the best hit of every search first.** It was sorted by score across searches, which the question flow had already shown to be wrong.
+- **The retrieval check reports the random baseline** and uses the same top 3 as the agent. The earlier 9 of 10 included two queries that could not fail.
+- **An interrupted first upload can be sent again.** It was refused as a duplicate, so the channel could never get a proposal.
+- **A failed upload also restores the earlier client facts**, so a channel never keeps facts from a call it no longer has.
+- **Also:** Gemini takes over when Groq rejects a malformed tool call, and has a 60-second timeout; a failed progress message no longer stops the work; one [Regenerate] button starts one draft; a long transcript block without blank lines is split by line.

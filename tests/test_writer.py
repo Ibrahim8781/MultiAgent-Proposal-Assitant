@@ -147,7 +147,7 @@ def stored_v1():
 
 
 def test_merge_changes_only_the_revised_section_and_keeps_the_rest_identical():
-    """The M5 acceptance test: every section not revised is byte-identical in v2."""
+    """Every section not revised is byte-identical in v2."""
     v1 = stored_v1()
     new_blocks = [paragraph("Week 1-2: discovery. Week 3-8: build. Week 9: training.")]
     revised = {

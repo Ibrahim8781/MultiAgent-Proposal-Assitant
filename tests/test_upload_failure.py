@@ -1,4 +1,4 @@
-"""A failed upload does not count as received (seen live in M5: Intake failed, the user was told to
+"""A failed upload does not count as received (seen live: Intake failed, the user was told to
 upload again, and the duplicate check refused the re-upload). Against the dev database."""
 
 import asyncio

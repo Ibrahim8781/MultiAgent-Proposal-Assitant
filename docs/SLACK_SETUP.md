@@ -42,7 +42,7 @@ settings:
   token_rotation_enabled: false
 ```
 
-> If Slack rejects the manifest, copy the error message and paste it into Claude Code.
+> If Slack rejects the manifest, read the error message: it names the line. Indentation lost while pasting is the usual cause.
 
 ## 2. Create the App-level token (`xapp-…`), used by Socket Mode
 1. In the app's settings, open **Basic Information** → scroll to **App-Level Tokens** → **Generate Token and Scopes**.
@@ -67,7 +67,7 @@ GEMINI_API_KEY=...
 1. In Slack, create a channel, e.g. **`#brightline-proposal`** (one channel = one client engagement).
 2. In that channel, type: `/invite @Proposal Assistant`.
 
-That's it. The bot will respond once the app is running (milestone 1).
+That's it. The bot will respond once the app is running.
 
 ## If you change scopes later
 Slack asks you to **reinstall** the app (Install App → Reinstall). The bot token usually stays the same.

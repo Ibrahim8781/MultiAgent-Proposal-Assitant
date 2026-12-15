@@ -1,19 +1,7 @@
 # Proposal Assistant: instructions for Claude Code
 
 A Slack bot (multi-agent, RAG) that turns discovery-call transcripts into DOCX proposals.
-**README.md is the design source of truth. docs/PLAN.md says what to build next.**
-
-## Start of every session
-1. Read README.md (design), docs/PLAN.md (current milestone + session log), docs/DECISIONS.md,
-   docs/REQUIREMENTS.md (what the assessment demands and where each item is covered).
-2. Work on **the current milestone only**. Propose a plan before writing code.
-3. In the plan, name the requirement IDs (R/A/T/C/N/E) this milestone covers, and explain
-   every non-obvious choice as: *chose X, because Y, rejected Z because W*.
-
-## Talking to the user
-The user is not an experienced developer and must explain this project in an interview.
-Speak in plain language: short sentences, everyday words, jargon explained the first time.
-Lead with the "what" and "why"; put technical details last and keep them brief.
+**README.md describes the design; docs/DECISIONS.md says why.**
 
 ## Commands
 - Install deps: `uv sync`
@@ -70,7 +58,7 @@ No ORM (plain SQL in repo.py/store.py), no Celery, no Redis, no extra frameworks
 ## Definition of done (for any task)
 1. `uv run pytest` passes (show the output).
 2. Ruff is clean.
-3. The milestone's acceptance check in docs/PLAN.md is demonstrated, not just claimed.
+3. The change is shown working, not just claimed.
 4. List any assumptions you made.
 
 ## Tests

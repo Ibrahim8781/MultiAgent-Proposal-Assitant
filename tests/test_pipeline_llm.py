@@ -1,4 +1,4 @@
-"""The M4 pipeline end to end against the real LLMs and the dev database (no Slack).
+"""The whole pipeline end to end against the real LLMs and the dev database (no Slack).
 Spends about one proposal's worth of tokens, so it is marked llm and skipped by default."""
 
 import re
@@ -46,7 +46,7 @@ async def test_sample_transcript_becomes_a_complete_docx(pool):
         tbc = re.findall(r"To be confirmed[^\n]*", body)
         print("to be confirmed:", tbc)
         assert tbc, "conflicting budget/timeline and missing shipping software must be marked"
-        (PROJECT_ROOT / ".cache" / "m4_sample_proposal.docx").write_bytes(state["docx"])
+        (PROJECT_ROOT / ".cache" / "sample_proposal.docx").write_bytes(state["docx"])
     finally:
         async with pool.connection() as conn:
             await conn.execute("DELETE FROM sessions WHERE slack_channel_id = %s", (channel_id,))

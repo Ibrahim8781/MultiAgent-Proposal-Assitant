@@ -98,7 +98,7 @@ CASES = [
         ["healthcare"],
     ),
     # Known miss, kept on purpose: "what did the client say about..." describes every window.
-    # The Research agent (M4) writes search-style queries like the one below instead.
+    # The Research agent writes search-style queries like the one below instead.
     EvalCase(
         "what did the client say about their deadline?",
         "transcript",

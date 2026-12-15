@@ -42,9 +42,10 @@ RULES = """Rules:
 - Client facts come only from the client profile and call excerpts. Past proposals show
   structure, tone, typical scope, durations and prices; never copy another client's name or
   facts into this proposal.
-- Never invent a client fact. Where a fact is missing, write [TBC: what must be confirmed].
-- Where a fact is conflicting, state every version and who said it, then add
-  [TBC: what must be decided]. Never silently pick one version.
+- Never invent a client fact. Where a fact is missing, write a [TBC: ...] marker that names the
+  open point itself, for example [TBC: number of users].
+- Where a fact is conflicting, state every version and who said it, then add a marker that names
+  the decision, for example [TBC: launch in March or June]. Never silently pick one version.
 - Where a fact is unverified, follow it with [TBC: not confirmed in the call].
 - Figures you propose (durations, prices) must be grounded in the client's own figures and the
   past proposals, and presented as estimates.
@@ -174,7 +175,7 @@ def _warn_unmarked_figures(sections: list[ProposalSection], writer_input: Writer
 
 def assign_section_ids(sections: list[DraftSection]) -> list[ProposalSection]:
     """Stable, unique IDs made from the titles ("Timeline & Phases" -> "timeline-phases").
-    Set by code, not the LLM, because revisions (M5) replace sections by ID."""
+    Set by code, not the LLM, because revisions replace sections by ID."""
     used: set[str] = set()
     result = []
     for section in sections:

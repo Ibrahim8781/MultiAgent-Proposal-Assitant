@@ -160,15 +160,15 @@ class ClientProfile(BaseModel):
         description="Limits and must-haves: in-house skills, systems to keep, usability needs."
     )
     # Per call, so a different client's call in this channel is noticed: read together, the
-    # calls blend into one profile (seen live in M4: a Northstar call was silently ignored).
+    # calls blend into one profile (seen live: a Northstar call was silently ignored).
     transcript_companies: list[TranscriptCompany] = Field(
         description="One item per transcript: which client company that call is with."
     )
 
     @model_validator(mode="before")
     @classmethod
-    def _profiles_saved_before_m6(cls, data: object) -> object:
-        """Profiles stored before M6 have no transcript_companies. (Not a field default: Groq
+    def _fill_in_older_profiles(cls, data: object) -> object:
+        """Older stored profiles have no transcript_companies. (Not a field default: Groq
         strict mode rejects those, and the LLM must always fill it in.)"""
         if isinstance(data, dict) and "transcript_companies" not in data:
             data = {**data, "transcript_companies": []}

@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     updated_at       timestamptz NOT NULL DEFAULT now()
 );
 -- The per-session lock is an in-process asyncio.Lock (one process; see DECISIONS.md), so the
--- planned lock column was never used. Dropped from databases created before M6.
+-- planned lock column was never used. Dropped from older databases.
 ALTER TABLE sessions DROP COLUMN IF EXISTS locked_at;
 
 CREATE TABLE IF NOT EXISTS transcripts (
@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS transcripts (
 );
 
 -- SHA-256 of the text (whitespace collapsed): the same call uploaded twice is stored once per
--- session. Added after M4, so it is an idempotent ALTER; rows saved before it have NULL (and
+-- session. Added later, so it is an idempotent ALTER; rows saved before it have NULL (and
 -- NULLs never clash in a unique index).
 ALTER TABLE transcripts ADD COLUMN IF NOT EXISTS content_hash text;
 CREATE UNIQUE INDEX IF NOT EXISTS transcripts_session_content_idx

@@ -9,9 +9,8 @@ loop never fails because of the cap. The Writer gets the full text of the best h
 Question mode (`ResearchInput.question`): the same loop, fewer searches, then one more call that
 answers from the full text of the hits and quotes the call. It also sees the latest draft, if
 there is one, so "what budget did we propose?" can be answered. Code keeps only quotes that really
-are in the call. The searches run on the small model; the answer on the main model (user's
-choice after the small model, live, left out Jenny's "Q4 is more realistic" from a deadline
-answer it had got right before).
+are in the call. The searches run on the small model; the answer on the main model,
+because the small one once left out half of a disagreement ("Q4 is more realistic").
 """
 
 import logging

@@ -18,7 +18,3 @@ local_cache/
 
 # Claude Code personal settings
 .claude/settings.local.json
-
-# Personal interview-prep notes (kept local, not part of the submission)
-docs/LEARNING.md
-docs/GUIDE.md

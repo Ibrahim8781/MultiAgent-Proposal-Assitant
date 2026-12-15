@@ -47,7 +47,7 @@ Rules:
   what its speakers say ("I run operations at Acme"). Null only if that call never names it."""
 
 # Evidence kept per fact. Small on purpose: with two transcripts, Groq's answer ran out of room
-# and was cut off before the last field (seen live in M5).
+# and was cut off before the last field (seen live).
 MAX_QUOTES = 1
 MAX_QUOTES_CONFLICTING = 2  # one per side of the disagreement
 
