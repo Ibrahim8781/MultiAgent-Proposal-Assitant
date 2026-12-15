@@ -116,10 +116,11 @@ async def test_bad_request_is_raised_not_hidden(providers):
         await call()
 
 
-async def test_answer_rejected_by_groq_strict_mode_goes_to_gemini(providers):
-    """Groq checks strict-mode answers itself and returns 400 json_validate_failed."""
+@pytest.mark.parametrize("code", ["json_validate_failed", "tool_use_failed"])
+async def test_output_groq_rejects_as_malformed_goes_to_gemini(providers, code):
+    """Groq checks answers and tool calls itself and returns 400 with one of these codes."""
     response = httpx.Response(400, request=httpx.Request("POST", "https://api.groq.com"))
-    message = "Error code: 400 - {'error': {'code': 'json_validate_failed'}}"
+    message = f"Error code: 400 - {{'error': {{'code': '{code}'}}}}"
     providers["groq"].results = [groq.BadRequestError(message, response=response, body=None)]
     providers["gemini"].results = [ok("Karachi")]
     assert await call() == Answer(city="Karachi")

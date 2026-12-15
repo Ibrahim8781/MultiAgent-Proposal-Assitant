@@ -66,7 +66,25 @@ async def run(intake_input: IntakeInput) -> ClientProfile:
     for topic, fact in profile.facts():
         _drop_unverified_quotes(topic, fact, corpus, intake_input.session_id)
         _cap_quotes(fact)
+    _drop_unknown_stakeholders(profile, corpus, intake_input.session_id)
     return profile
+
+
+def _drop_unknown_stakeholders(
+    profile: ClientProfile, corpus: str, session_id: UUID | None
+) -> None:
+    """Stakeholders carry no quote, so check the name itself: every word of it must be in a call."""
+    words = set(corpus.split())
+    known = []
+    for person in profile.stakeholders:
+        name_words = normalise_for_quotes(person.name).split()
+        if name_words and words.issuperset(name_words):
+            known.append(person)
+        else:
+            logger.warning(
+                "session=%s dropped stakeholder not named in a call: %r", session_id, person.name
+            )
+    profile.stakeholders = known
 
 
 def _cap_quotes(fact: Fact) -> None:

@@ -36,7 +36,7 @@ def make_profile(**overrides) -> ClientProfile:
         "goals": fact(quotes=[Quote(speaker="Marcus", text="fifty thousand")]),
         "budget": fact(quotes=[Quote(speaker="Marcus", text="fifty thousand")]),
         "timeline": fact(quotes=[Quote(speaker="Marcus", text="fifty thousand")]),
-        "stakeholders": [],
+        "stakeholders": [Stakeholder(name="Marcus", role="CEO")],
         "integrations": [],
         "constraints": [],
     }
@@ -87,6 +87,25 @@ async def test_invented_quote_is_dropped_and_fact_kept_as_unverified(fake_llm, c
     assert "dropped unverifiable quote" in caplog.text
     [question] = profile.open_questions()
     assert (question.topic, question.reason) == ("Budget", "unverified")
+
+
+async def test_stakeholder_not_named_in_the_call_is_dropped(fake_llm):
+    fake_llm["profile"] = make_profile(
+        stakeholders=[Stakeholder(name="Jenny", role=None), Stakeholder(name="Bob Ray", role="CFO")]
+    )
+    profile = await intake.run(intake_input())
+    assert [person.name for person in profile.stakeholders] == ["Jenny"]
+
+
+def test_no_stakeholders_is_an_open_question():
+    [question] = make_profile(stakeholders=[]).open_questions()
+    assert (question.topic, question.reason) == ("Stakeholders", "missing")
+
+
+def test_unverified_fact_is_not_shown_to_the_writer_as_present():
+    summary = make_profile(budget=fact("present", "$200k")).summary_text()
+    assert "Budget [unverified]: $200k" in summary
+    assert "Goals [present]" in summary
 
 
 async def test_partial_word_does_not_verify_a_quote(fake_llm):

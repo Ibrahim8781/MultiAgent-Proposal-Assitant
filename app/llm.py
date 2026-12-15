@@ -29,7 +29,9 @@ SchemaT = TypeVar("SchemaT", bound=BaseModel)
 # 400 for a bad schema, are bugs: raise.
 GROQ_UNAVAILABLE = (groq.RateLimitError, groq.APIConnectionError, groq.InternalServerError)
 
-INVALID_GENERATION_CODE = "json_validate_failed"
+# Groq's 400 codes for "the model's own output was malformed": a broken JSON answer, or a broken
+# tool call.
+INVALID_GENERATION_CODES = ("json_validate_failed", "tool_use_failed")
 
 RETRY_PROMPT = (
     "Your previous answer did not match the required JSON schema. Validation error:\n{error}\n"
@@ -123,8 +125,9 @@ def _worth_fallback(error: groq.APIStatusError | groq.APIConnectionError) -> boo
     # In strict mode Groq checks the answer itself and returns a 400 with this code when the model
     # broke the schema (measured: ~3 in 8 Writer answers, with broken quote escaping). That is
     # Groq failing to answer, not a bug in our request, so the other model gets the request.
-    if isinstance(error, groq.BadRequestError) and INVALID_GENERATION_CODE in str(error):
-        return True
+    # The same goes for a malformed tool call.
+    if isinstance(error, groq.BadRequestError):
+        return any(code in str(error) for code in INVALID_GENERATION_CODES)
     return isinstance(error, GROQ_UNAVAILABLE)
 
 

@@ -95,19 +95,22 @@ async def test_no_proposal_evidence_triggers_one_fallback_search(fake):
     result = await run_research()
     assert len(fake["searches"]) == 1
     assert result.searches[0].query == "x"  # the profile's problem statement
+    assert fake["searches"][0][1]["industries"] == ["retail", "distribution"]
     assert result.proposal_chunks
 
 
-async def test_evidence_is_best_first_and_capped(fake):
+async def test_evidence_takes_the_best_of_every_search_first(fake):
+    """Scores from different searches don't compare: a low-scoring search keeps its place."""
+    shared = chunk(text="b1", similarity=0.9)
     fake["hits"] = {
-        1: [chunk(similarity=s / 10) for s in (3, 9, 5)],
-        2: [chunk(similarity=s / 10) for s in (8, 1, 7)],
-        3: [chunk(similarity=0.6), chunk(similarity=0.2)],
+        1: [chunk(text="a1", similarity=0.5), shared, chunk(text="a3", similarity=0.3)],
+        2: [shared, chunk(text="b2", similarity=0.8), chunk(text="b3", similarity=0.7)],
+        3: [chunk(text="c1", similarity=0.2), chunk(text="c2", similarity=0.1)],
     }
     fake["replies"] = [search_call("a"), search_call("b"), search_call("c")]
     result = await run_research()
-    similarities = [c.similarity for c in result.proposal_chunks]
-    assert similarities == [0.9, 0.8, 0.7, 0.6, 0.5, 0.3]  # top MAX_PROPOSAL_CHUNKS
+    assert [c.text for c in result.proposal_chunks] == ["a1", "b1", "c1", "b2", "c2", "a3"]
+    assert len(result.proposal_chunks) == research.MAX_PROPOSAL_CHUNKS
 
 
 def test_summary_for_the_model_is_short():

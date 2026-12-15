@@ -15,6 +15,7 @@ answer it had got right before).
 """
 
 import logging
+from itertools import zip_longest
 from uuid import UUID
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
@@ -116,7 +117,7 @@ async def run(research_input: ResearchInput, pool: AsyncConnectionPool) -> Resea
         raise ValueError("research needs a client profile or a question")
     messages: list[BaseMessage] = [SystemMessage(system), HumanMessage(brief)]
     searches: list[SearchRecord] = []
-    hits: dict[UUID, RetrievedChunk] = {}
+    hits: list[list[RetrievedChunk]] = []  # one list per search, best first
     while len(searches) < cap:
         reply = await llm.tool_call_turn(
             messages, TOOLS, model=settings.llm_router_model, session_id=session_id
@@ -132,7 +133,7 @@ async def run(research_input: ResearchInput, pool: AsyncConnectionPool) -> Resea
     if question:
         evidence = _question_evidence(searches, hits)
         return await _answer(question, evidence, research_input.draft, session_id)
-    if not any(chunk.source == "proposal" for chunk in hits.values()):
+    if not any(chunk.source == "proposal" for found in hits for chunk in found):
         await _fallback_search(research_input, searches, hits, pool)
     return _evidence(searches, hits, session_id)
 
@@ -165,7 +166,7 @@ async def _answer(
 async def _run_tool_call(
     call: ToolCall,
     searches: list[SearchRecord],
-    hits: dict[UUID, RetrievedChunk],
+    hits: list[list[RetrievedChunk]],
     pool: AsyncConnectionPool,
     research_input: ResearchInput,
     cap: int,
@@ -196,8 +197,7 @@ async def _run_tool_call(
         record.industry,
         record.hit_count,
     )
-    for chunk in found:
-        hits.setdefault(chunk.id, chunk)
+    hits.append(found)
     return summarise_hits(found)
 
 
@@ -254,32 +254,40 @@ async def _search(
 async def _fallback_search(
     research_input: ResearchInput,
     searches: list[SearchRecord],
-    hits: dict[UUID, RetrievedChunk],
+    hits: list[list[RetrievedChunk]],
     pool: AsyncConnectionPool,
 ) -> None:
     """The model found no past-proposal evidence (it never searched, or every search failed):
-    search once by the client's problem, so the Writer always has examples to learn from."""
+    search once by the client's problem and industries, so the Writer always has examples to
+    learn from."""
     profile = research_input.profile
     assert profile is not None  # only called when researching a new proposal
     query = profile.problem.value or profile.goals.value or "software project proposal"
-    record = SearchRecord(tool="search_past_proposals", query=query, hit_count=0)
-    found = await _search(record, research_input, pool)
-    record.hit_count = len(found)
-    searches.append(record)
+    found = await store.search(
+        pool,
+        await embeddings.embed_query(query),
+        "proposal",
+        limit=HITS_PER_SEARCH,
+        industries=profile.industries or None,
+    )
+    searches.append(SearchRecord(tool="search_past_proposals", query=query, hit_count=len(found)))
     logger.info(
         "session=%s research fallback search %r -> %d hits",
         research_input.session_id,
         query,
         len(found),
     )
-    for chunk in found:
-        hits.setdefault(chunk.id, chunk)
+    hits.append(found)
 
 
 def _evidence(
-    searches: list[SearchRecord], hits: dict[UUID, RetrievedChunk], session_id: UUID
+    searches: list[SearchRecord], hits: list[list[RetrievedChunk]], session_id: UUID
 ) -> ResearchResult:
-    ranked = sorted(hits.values(), key=lambda chunk: chunk.similarity or 0.0, reverse=True)
+    """The best hit of every search, then the second best, and so on. Not sorted by score: scores
+    from different searches don't compare, and sorting let one topic (budgets) crowd out others
+    (timelines)."""
+    by_rank = [chunk for rank in zip_longest(*hits) for chunk in rank if chunk is not None]
+    ranked = _unique(by_rank)
     result = ResearchResult(
         searches=searches,
         proposal_chunks=[c for c in ranked if c.source == "proposal"][:MAX_PROPOSAL_CHUNKS],
@@ -295,12 +303,12 @@ def _evidence(
 
 
 def _question_evidence(
-    searches: list[SearchRecord], hits: dict[UUID, RetrievedChunk]
+    searches: list[SearchRecord], hits: list[list[RetrievedChunk]]
 ) -> ResearchResult:
     """Hits in the order they were found, not by score: scores from different searches don't
     compare (seen live: an off-topic search scored 0.73 and pushed the first search's right
     answer, 0.59, out of the top 3). The first search is the model's most direct attempt."""
-    found = list(hits.values())  # a dict keeps insertion order
+    found = _unique([chunk for search_hits in hits for chunk in search_hits])
     return ResearchResult(
         searches=searches,
         proposal_chunks=[c for c in found if c.source == "proposal"][:MAX_QUESTION_PROPOSAL_CHUNKS],
@@ -308,6 +316,11 @@ def _question_evidence(
             :MAX_QUESTION_TRANSCRIPT_CHUNKS
         ],
     )
+
+
+def _unique(chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
+    """Without repeats, first appearance kept (two searches can find the same chunk)."""
+    return list({chunk.id: chunk for chunk in chunks}.values())  # a dict keeps first positions
 
 
 def summarise_hits(found: list[RetrievedChunk]) -> str:

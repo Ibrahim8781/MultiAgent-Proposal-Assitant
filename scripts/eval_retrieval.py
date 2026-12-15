@@ -1,5 +1,7 @@
-"""Runs a small labelled set of queries against the vector store and prints hit rate. Evidence that
-retrieval works.
+"""Runs a small labelled set of queries against the vector store and prints the hit rate, next to
+what picking at random from the same filtered candidates would score. A case where random also
+scores 100% (the filter left only right answers) tests the filter, not the ranking, so it is
+reported separately. Ten hand-written queries are a sanity check, not a benchmark.
 
 Run from the project root (needs the database from docker compose):
     uv run python -m scripts.eval_retrieval
@@ -10,6 +12,7 @@ into a temporary session, which is deleted at the end.
 
 import asyncio
 import logging
+import math
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -18,12 +21,14 @@ from uuid import UUID, uuid4
 
 from psycopg_pool import AsyncConnectionPool
 
+from app.agents.research import HITS_PER_SEARCH
 from app.config import PROJECT_ROOT, settings
 from app.db import repo
 from app.models import ChunkSource, Industry, RetrievedChunk, SectionType
 from app.rag import embeddings, ingest, store
 
-TOP_K = 4
+TOP_K = HITS_PER_SEARCH  # what the Research agent sees per search
+ALL_CANDIDATES = 1000  # more than the library holds
 SAMPLE_TRANSCRIPT = PROJECT_ROOT / "data" / "sample" / "client_transcript.txt"
 
 
@@ -121,21 +126,30 @@ CASES = [
 ]
 
 
+def random_hit_rate(candidates: int, relevant: int) -> float:
+    """Chance that TOP_K chunks picked at random include a relevant one."""
+    return 1 - math.comb(candidates - relevant, TOP_K) / math.comb(candidates, TOP_K)
+
+
 async def run_case(
     pool: AsyncConnectionPool, case: EvalCase, session_id: UUID
-) -> tuple[int | None, list[RetrievedChunk]]:
-    """Returns the rank (1-based) of the first relevant hit, or None, and the hits."""
-    hits = await store.search(
+) -> tuple[int | None, list[RetrievedChunk], float]:
+    """Returns the rank (1-based) of the first relevant hit in the top TOP_K (or None), the top
+    hits, and what random picking would score."""
+    ranked = await store.search(
         pool,
         await embeddings.embed_query(case.query),
         case.source,
-        limit=TOP_K,
+        limit=ALL_CANDIDATES,
         section_type=case.section_type,
         industries=case.industries or None,
         session_id=session_id if case.source == "transcript" else None,
     )
+    hits = ranked[:TOP_K]
     rank = next((n for n, hit in enumerate(hits, 1) if case.is_relevant(hit)), None)
-    return rank, hits
+    relevant = sum(case.is_relevant(hit) for hit in ranked)
+    baseline = random_hit_rate(max(len(ranked), TOP_K), relevant) if relevant < len(ranked) else 1.0
+    return rank, hits, baseline
 
 
 def describe(hit: RetrievedChunk) -> str:
@@ -145,20 +159,29 @@ def describe(hit: RetrievedChunk) -> str:
 
 
 async def evaluate(pool: AsyncConnectionPool, session_id: UUID) -> None:
-    ranks = []
+    ranking, filter_only = [], []
     for case in CASES:
-        rank, hits = await run_case(pool, case, session_id)
-        ranks.append(rank)
+        rank, hits, baseline = await run_case(pool, case, session_id)
+        (ranking if baseline < 1 else filter_only).append((rank, baseline))
         fell_back = case.industries and any(hit.industry not in case.industries for hit in hits)
         verdict = f"rank {rank}" if rank else "MISS"
         print(
             f"[{verdict:>6}] {case.query!r} -> want {case.expected}"
             f"{'  (industry fallback)' if fell_back else ''}"
         )
-        print(f"          top: {describe(hits[0])}  (similarity {hits[0].similarity:.2f})")
-    hit_rate = sum(rank is not None for rank in ranks) / len(ranks)
-    mrr = sum(1 / rank for rank in ranks if rank) / len(ranks)
-    print(f"Hit rate@{TOP_K}: {hit_rate:.0%}   MRR: {mrr:.2f}   ({len(ranks)} queries)")
+        print(
+            f"          top: {describe(hits[0])}  (similarity {hits[0].similarity:.2f}, "
+            f"random would score {baseline:.0%})"
+        )
+    found = sum(rank is not None for rank, _ in ranking)
+    mrr = sum(1 / rank for rank, _ in ranking if rank) / len(ranking)
+    random_rate = sum(baseline for _, baseline in ranking) / len(ranking)
+    print(
+        f"Ranking by meaning: {found} of {len(ranking)} found in the top {TOP_K} "
+        f"(random: {random_rate:.0%}), MRR {mrr:.2f}"
+    )
+    filtered = sum(rank is not None for rank, _ in filter_only)
+    print(f"Filter only (every candidate is right): {filtered} of {len(filter_only)}")
 
 
 async def main() -> None:

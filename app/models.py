@@ -192,7 +192,9 @@ class ClientProfile(BaseModel):
         quotes (verified and stored already; leaving them out keeps requests small)."""
         lines = [f"Industries: {', '.join(self.industries) or 'unknown'}"]
         for topic, fact in self.facts():
-            line = f"{topic} [{fact.status}]: {fact.value or 'not stated'}"
+            # A fact whose quote failed the check must not reach the Writer looking confirmed.
+            status = "unverified" if fact.status == "present" and not fact.quotes else fact.status
+            line = f"{topic} [{status}]: {fact.value or 'not stated'}"
             if fact.note:
                 line += f" (note: {fact.note})"
             lines.append(line)
@@ -210,6 +212,10 @@ class ClientProfile(BaseModel):
         if not self.industries:
             questions.append(
                 OpenQuestion(topic="Industry", reason="missing", detail="Not clear from the call.")
+            )
+        if not self.stakeholders:
+            questions.append(
+                OpenQuestion(topic="Stakeholders", reason="missing", detail="Nobody is named.")
             )
         return questions
 
